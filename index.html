@@ -1,0 +1,2488 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>우일신 탁구클럽 - 스마트 자동배정</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Noto Sans KR', sans-serif;
+      background-color: #cbd5e1;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .app-shell {
+      max-width: 440px;
+      margin: 0 auto;
+      min-height: 100vh;
+      background-color: #ffffff;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow-x: hidden;
+    }
+    .top-header {
+      background: linear-gradient(180deg, #0f294a 0%, #1d4ed8 100%);
+      border-bottom-left-radius: 22px;
+      border-bottom-right-radius: 22px;
+      box-shadow: 0 4px 12px rgba(15, 41, 74, 0.3);
+    }
+    .court-bg {
+      background: linear-gradient(145deg, #0a192f 0%, #102a52 52%, #1e40af 100%);
+      position: relative;
+    }
+    .tt-table-surface {
+      background: linear-gradient(180deg, #1d4ed8 0%, #1e40af 100%);
+      position: relative;
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="app-shell"></div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 z-50 whitespace-nowrap"></div>
+
+  <script>
+    // =========================================================================
+    // 0. 클라우드(구글 시트 Apps Script) 공유 설정 & URL 파라미터 자동 연결
+    // =========================================================================
+    const DEFAULT_SHEET_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbyz6s2kN5p8GyEChMho0UgflG-aheN7OjUQL-iiZfe7llDl_3ONISuE158xyemcJe4u/exec';
+    const LOCAL_STORAGE_KEY = 'yeonsu_table_tennis_state_v1';
+    const MAX_MEMBERS = 33;
+
+    function getConfiguredSheetUrl() {
+      return (localStorage.getItem('yeonsu_tt_sheet_url') || DEFAULT_SHEET_WEBAPP_URL || '').trim();
+    }
+
+    // =========================================================================
+    // 1. 초기 회원 명단 & 약칭 & 탁구 부수(핸디) 설정 (26명 등록 + 7개 여유 슬롯 = 33명)
+    // =========================================================================
+    const INITIAL_MEMBERS = [
+      { name: '이석제', alias: '제', grade: '3부' },
+      { name: '이정훈', alias: '훈', grade: '3부' },
+      { name: '조성덕', alias: '조', grade: '4부' },
+      { name: '이기술', alias: '술', grade: '3부' },
+      { name: '임윤호', alias: '임', grade: '4부' },
+      { name: '이범응', alias: '범', grade: '3부' },
+      { name: '이기소', alias: '소', grade: '4부' },
+      { name: '우석종', alias: '종', grade: '3부' },
+      { name: '김영식', alias: '식', grade: '4부' },
+      { name: '조남호', alias: '남', grade: '4부' },
+      { name: '고덕남', alias: '고', grade: '4부' },
+      { name: '송영기', alias: '송', grade: '3부' },
+      { name: '공성학', alias: '공', grade: '4부' },
+      { name: '김상우', alias: '상', grade: '3부' },
+      { name: '김명수', alias: '명', grade: '4부' },
+      { name: '김용균', alias: '용', grade: '4부' },
+      { name: '노동철', alias: '철', grade: '3부' },
+      { name: '황인택', alias: '택', grade: '4부' },
+      { name: '박병춘', alias: '박', grade: '4부' },
+      { name: '노희정', alias: '노', grade: '5부' },
+      { name: '여성원', alias: '여', grade: '5부' },
+      { name: '황병학', alias: '황', grade: '4부' },
+      { name: '김계옥', alias: '옥', grade: '5부' },
+      { name: '신승우', alias: '신', grade: '4부' },
+      { name: '허재영', alias: '허', grade: '4부' },
+      { name: '안경자', alias: '안', grade: '5부' }
+    ];
+
+    const GRADE_OPTIONS = ['선수', '1부', '2부', '3부', '4부', '5부', '6부', '7부', '희망'];
+
+    // 기본 6명 결석 샘플 (1~20번 20명 출석 → 5탁구대 풀가동)
+    const DEFAULT_ABSENT_INDEXES = [21, 22, 23, 24, 25, 26];
+
+    const state = {
+      screen: 'home', // home | members | ranks | attendance | schedule_absent | match | schedule
+      matchMode: 'doubles', // 'doubles' (2 vs 2) | 'singles' (1 vs 1)
+      tableCount: 5, // 기본 5탁구대
+      rallyTime: '09:00 - 10:20',
+      gameTime: '10:30 - 12:00',
+      selectedRound: 1,
+      selectedRankIdx: null,
+      draggedRankIdx: null,
+      dragOverRankIdx: null,
+      rankBackup: null,
+      aliasDuplicateReport: null,
+      absentPlanMonth: '', // 'YYMM' 형식 (예: '2612')
+      absentPlanData: {},  // { 'YYYY-MM-DD': { duty: ['', ''], absents: ['...', ...] } }
+      selectedAttendanceDate: '', // 'YYYY-MM-DD'
+      groups: [
+        { start: 1, end: 7 },
+        { start: 8, end: 14 },
+        { start: 15, end: 21 },
+        { start: 22, end: 27 },
+        { start: 28, end: 33 }
+      ],
+      members: Array.from({ length: MAX_MEMBERS }, (_, i) => {
+        const init = INITIAL_MEMBERS[i];
+        return {
+          rank: i + 1,
+          name: init ? init.name : '',
+          alias: init ? init.alias : '',
+          grade: init ? init.grade : '4부',
+          present: init ? !DEFAULT_ABSENT_INDEXES.includes(i + 1) : false
+        };
+      }),
+      rounds: [],
+      isSyncing: false
+    };
+
+    // =========================================================================
+    // 2. 유틸리티 & 월·수·금 결석예정 시트 & 로컬/구글 시트 동기화
+    // =========================================================================
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('opacity-0');
+      el.classList.add('opacity-100');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        el.classList.remove('opacity-100');
+        el.classList.add('opacity-0');
+      }, 2400);
+    }
+
+    function getFormattedDate() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}.${m}.${d}`;
+    }
+
+    function getTodayISO() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getCurrentYYMM() {
+      const now = new Date();
+      const yy = String(now.getFullYear()).slice(-2);
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      return `${yy}${mm}`;
+    }
+
+    // 해당 월(YYMM)의 모든 월(1)·수(3)·금(5) 날짜 목록 생성
+    function getMWFDatesForYYMM(yymm) {
+      const yy = Number(String(yymm).slice(0, 2));
+      const mm = Number(String(yymm).slice(2, 4));
+      const year = 2000 + yy;
+      const monthIdx = mm - 1;
+      const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+      const dayLabels = ['일', '월', '화', '수', '목', '금', '토'];
+      const list = [];
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dt = new Date(year, monthIdx, d);
+        const dow = dt.getDay();
+        if (dow === 1 || dow === 3 || dow === 5) {
+          const iso = `${year}-${String(mm).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          list.push({
+            iso,
+            day: d,
+            dowLabel: dayLabels[dow],
+            headerText: `${d}(${dayLabels[dow]})`
+          });
+        }
+      }
+      return list;
+    }
+
+    // 한 달 단위 유지: 현재 월이 바뀌면 이전 월 결석예정 데이터 자동 정리
+    function ensureCurrentMonthAbsentPlan() {
+      const currentYYMM = getCurrentYYMM();
+      if (state.absentPlanMonth !== currentYYMM) {
+        state.absentPlanMonth = currentYYMM;
+        state.absentPlanData = {};
+      }
+      const mwfDates = getMWFDatesForYYMM(currentYYMM);
+      mwfDates.forEach(item => {
+        if (!state.absentPlanData[item.iso]) {
+          state.absentPlanData[item.iso] = {
+            duty: ['', ''],
+            absents: Array(16).fill('')
+          };
+        } else {
+          if (!Array.isArray(state.absentPlanData[item.iso].duty)) {
+            state.absentPlanData[item.iso].duty = ['', ''];
+          }
+          if (!Array.isArray(state.absentPlanData[item.iso].absents)) {
+            state.absentPlanData[item.iso].absents = Array(MAX_MEMBERS).fill('');
+          }
+          while (state.absentPlanData[item.iso].absents.length < MAX_MEMBERS) {
+            state.absentPlanData[item.iso].absents.push('');
+          }
+        }
+      });
+
+      if (!state.selectedAttendanceDate) {
+        const todayIso = getTodayISO();
+        const found = mwfDates.find(d => d.iso === todayIso) || mwfDates.find(d => d.iso >= todayIso) || mwfDates[0];
+        state.selectedAttendanceDate = found ? found.iso : todayIso;
+      }
+    }
+
+    // 입력값(예: '이정훈/3', '안경자 /후3', '우석종')에서 회원 본명 추출
+    function extractPureMemberName(rawEntry) {
+      if (!rawEntry) return '';
+      return String(rawEntry).split('/')[0].split('(')[0].trim();
+    }
+
+    // 특정 날짜(YYYY-MM-DD)의 결석예정자를 결석체크(state.members[].present)에 자동 반영
+    function applyAbsentPlanForDate(dateIso, silent = true) {
+      ensureCurrentMonthAbsentPlan();
+      const targetDate = dateIso || state.selectedAttendanceDate || getTodayISO();
+      state.selectedAttendanceDate = targetDate;
+
+      const dayRecord = state.absentPlanData[targetDate];
+      if (!dayRecord || !Array.isArray(dayRecord.absents)) return 0;
+
+      const plannedAbsentNames = new Set(
+        dayRecord.absents
+          .map(val => extractPureMemberName(val))
+          .filter(name => name !== '')
+      );
+
+      let matchedCount = 0;
+      state.members.forEach(m => {
+        const name = (m.name || '').trim();
+        if (!name) {
+          m.present = false;
+          return;
+        }
+        if (plannedAbsentNames.has(name)) {
+          m.present = false;
+          matchedCount++;
+        } else {
+          m.present = true;
+        }
+      });
+
+      generateAllRounds(false);
+      saveStateLocally();
+      if (!silent) {
+        showToast(`${targetDate} 결석예정자 ${matchedCount}명이 결석체크에 자동 반영되었습니다.`);
+      }
+      return matchedCount;
+    }
+
+    function normalizeMembersArray(rawList) {
+      return Array.from({ length: MAX_MEMBERS }, (_, i) => {
+        const item = rawList[i] || {};
+        return {
+          rank: i + 1,
+          name: (item.name || '').trim(),
+          alias: (item.alias || '').trim(),
+          grade: item.grade || '4부',
+          present: Boolean(item.present)
+        };
+      });
+    }
+
+    function getActiveMembers() {
+      return state.members.filter(m => m.name && m.name.trim() !== '');
+    }
+
+    function getPresentMembers() {
+      return state.members.filter(m => m.name && m.name.trim() !== '' && m.present);
+    }
+
+    function getAbsentMembers() {
+      return state.members.filter(m => m.name && m.name.trim() !== '' && !m.present);
+    }
+
+    function formatNameWithAlias(member) {
+      if (!member || !member.name) return '';
+      const alias = (member.alias || '').trim();
+      return alias ? `${member.name}(${alias})` : member.name;
+    }
+
+    function getGradeScore(grade) {
+      const map = {
+        '선수': 0, '1부': 1, '2부': 2, '3부': 3, '4부': 4,
+        '5부': 5, '6부': 6, '7부': 7, '희망': 8
+      };
+      return map[grade] !== undefined ? map[grade] : 5;
+    }
+
+    function getGradeBadgeColor(grade) {
+      if (grade === '선수' || grade === '1부') return 'bg-rose-100 text-rose-700 border-rose-200';
+      if (grade === '2부' || grade === '3부') return 'bg-blue-100 text-blue-700 border-blue-200';
+      if (grade === '4부' || grade === '5부') return 'bg-emerald-100 text-emerald-700 border-emerald-200';
+      return 'bg-amber-100 text-amber-800 border-amber-200';
+    }
+
+    function saveStateLocally() {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({
+          members: state.members,
+          groups: state.groups,
+          rounds: state.rounds,
+          matchMode: state.matchMode,
+          tableCount: state.tableCount,
+          rallyTime: state.rallyTime,
+          gameTime: state.gameTime,
+          absentPlanMonth: state.absentPlanMonth,
+          absentPlanData: state.absentPlanData,
+          selectedAttendanceDate: state.selectedAttendanceDate
+        }));
+      } catch (e) {}
+    }
+
+    function loadStateLocally() {
+      try {
+        const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (!raw) {
+          ensureCurrentMonthAbsentPlan();
+          return;
+        }
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.members) && parsed.members.length > 0) {
+          state.members = normalizeMembersArray(parsed.members);
+        }
+        if (Array.isArray(parsed.groups) && parsed.groups.length === 5) {
+          state.groups = parsed.groups.map(g => ({
+            start: Math.min(MAX_MEMBERS, Math.max(1, Number(g.start) || 1)),
+            end: Math.min(MAX_MEMBERS, Math.max(1, Number(g.end) || MAX_MEMBERS))
+          }));
+        }
+        if (parsed.matchMode === 'singles' || parsed.matchMode === 'doubles') {
+          state.matchMode = parsed.matchMode;
+        }
+        if (typeof parsed.tableCount === 'number' && parsed.tableCount >= 2 && parsed.tableCount <= 8) {
+          state.tableCount = parsed.tableCount;
+        }
+        if (parsed.rallyTime) state.rallyTime = parsed.rallyTime;
+        if (parsed.gameTime) state.gameTime = parsed.gameTime;
+        if (parsed.absentPlanMonth) state.absentPlanMonth = parsed.absentPlanMonth;
+        if (parsed.absentPlanData && typeof parsed.absentPlanData === 'object') {
+          state.absentPlanData = parsed.absentPlanData;
+        }
+        if (parsed.selectedAttendanceDate) state.selectedAttendanceDate = parsed.selectedAttendanceDate;
+        if (Array.isArray(parsed.rounds) && parsed.rounds.length > 0) {
+          state.rounds = parsed.rounds;
+        }
+        ensureCurrentMonthAbsentPlan();
+      } catch (e) {
+        ensureCurrentMonthAbsentPlan();
+      }
+    }
+
+    function applyIncomingUrlParams() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const sheetParam = params.get('sheet');
+        if (sheetParam && sheetParam.startsWith('http')) {
+          localStorage.setItem('yeonsu_tt_sheet_url', sheetParam.trim());
+          showToast('공유된 구글 시트가 자동 연결되었습니다.');
+        }
+      } catch (e) {}
+    }
+
+    async function syncFromCloud(showMsg = true) {
+      const url = getConfiguredSheetUrl();
+      if (!url) return;
+      state.isSyncing = true;
+      renderScreen();
+      try {
+        const fetchUrl = `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`;
+        const res = await fetch(fetchUrl, {
+          method: 'GET',
+          redirect: 'follow',
+          cache: 'no-store'
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const text = await res.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch (parseErr) {
+          throw new Error('JSON_PARSE_ERROR');
+        }
+
+        const incomingMembers = Array.isArray(data) ? data : (data && Array.isArray(data.members) ? data.members : null);
+
+        if (incomingMembers && incomingMembers.length > 0) {
+          state.members = normalizeMembersArray(incomingMembers);
+          if (data && Array.isArray(data.groups) && data.groups.length === 5) state.groups = data.groups;
+          if (data && data.matchMode) state.matchMode = data.matchMode;
+          if (data && data.tableCount) state.tableCount = data.tableCount;
+          if (data && data.absentPlanMonth === getCurrentYYMM() && data.absentPlanData) {
+            state.absentPlanMonth = data.absentPlanMonth;
+            state.absentPlanData = data.absentPlanData;
+          }
+          ensureCurrentMonthAbsentPlan();
+          if (state.absentPlanData[state.selectedAttendanceDate]) {
+            applyAbsentPlanForDate(state.selectedAttendanceDate, true);
+          } else if (data && Array.isArray(data.rounds) && data.rounds.length > 0) {
+            state.rounds = data.rounds;
+          } else {
+            generateAllRounds();
+          }
+          saveStateLocally();
+          if (showMsg) showToast('구글 시트에서 최신 회원·결석예정·대진 데이터를 불러왔습니다.');
+        } else {
+          if (showMsg) showToast('시트에 저장된 명단이 없어 현재 앱 데이터를 유지합니다.');
+        }
+      } catch (e) {
+        if (showMsg) {
+          if (e.message === 'JSON_PARSE_ERROR') {
+            showToast('시트 접근 권한을 [모든 사용자]로 설정했는지 확인해 주세요.');
+          } else {
+            showToast('시트 연결 실패: 네트워크 또는 웹 앱 URL을 확인해 주세요.');
+          }
+        }
+      } finally {
+        state.isSyncing = false;
+        renderScreen();
+      }
+    }
+
+    async function syncToCloud(showMsg = false) {
+      saveStateLocally();
+      const url = getConfiguredSheetUrl();
+      if (!url) return;
+      state.isSyncing = true;
+      if (state.screen === 'home') renderScreen();
+      try {
+        await fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            club: '우일신 탁구클럽',
+            members: state.members,
+            groups: state.groups,
+            rounds: state.rounds,
+            matchMode: state.matchMode,
+            tableCount: state.tableCount,
+            absentPlanMonth: state.absentPlanMonth,
+            absentPlanData: state.absentPlanData,
+            updatedAt: new Date().toISOString()
+          })
+        });
+        if (showMsg) showToast('구글 시트에 실시간 동기화되었습니다.');
+      } catch (e) {
+        if (showMsg) showToast('구글 시트 저장 중 오류가 발생했습니다.');
+      } finally {
+        state.isSyncing = false;
+        if (state.screen === 'home') renderScreen();
+      }
+    }
+
+    function openSheetConfigModal() {
+      const existing = document.getElementById('sheet-config-modal');
+      if (existing) existing.remove();
+      const currentUrl = getConfiguredSheetUrl();
+
+      const modal = document.createElement('div');
+      modal.id = 'sheet-config-modal';
+      modal.className = 'fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-center justify-center p-4';
+      modal.innerHTML = `
+        <div class="bg-white rounded-3xl w-full max-w-[380px] p-5 shadow-2xl space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-black text-slate-900">구글 시트 클라우드 연동</h3>
+            <button onclick="document.getElementById('sheet-config-modal').remove()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">✕</button>
+          </div>
+          <p class="text-xs text-slate-600 leading-relaxed">
+            Apps Script 웹 앱 배포 URL을 통해 우일신 탁구클럽 회원 모두가 실시간으로 명부·결석예정·결석체크·대진표를 공유합니다.
+          </p>
+          <div>
+            <label class="block text-[11px] font-extrabold text-slate-700 mb-1">웹 앱 URL (https://script.google.com/...)</label>
+            <input id="sheet-url-input" type="url" value="${currentUrl}" placeholder="https://script.google.com/macros/s/.../exec"
+              class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:border-blue-600 focus:outline-none" />
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button onclick="syncFromCloud(true); document.getElementById('sheet-config-modal').remove();" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black active:scale-95 transition">
+              ↻ 지금 새로고침
+            </button>
+            <button onclick="saveSheetUrlFromModal()" class="py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-black shadow-md active:scale-95 transition">
+              저장 및 연결
+            </button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    }
+
+    function saveSheetUrlFromModal() {
+      const val = (document.getElementById('sheet-url-input')?.value || '').trim();
+      localStorage.setItem('yeonsu_tt_sheet_url', val);
+      document.getElementById('sheet-config-modal')?.remove();
+      if (val) {
+        syncFromCloud(true);
+      } else {
+        renderScreen();
+        showToast('시트 URL 연결이 해제되었습니다.');
+      }
+    }
+
+    // =========================================================================
+    // 3. 참석 인원별 배정 및 가변 탁구대(T1~Tn) 복식/단식 자동 배정 알고리즘
+    // =========================================================================
+    function getEffectiveTableCount(totalPresent, configuredTables, mode) {
+      const perTable = mode === 'doubles' ? 4 : 2;
+      const maxPossible = Math.floor(totalPresent / perTable);
+      return Math.max(0, Math.min(configuredTables, maxPossible));
+    }
+
+    function generateAllRounds(randomize = false) {
+      const present = getPresentMembers();
+      const total = present.length;
+      const mode = state.matchMode;
+      const perTable = mode === 'doubles' ? 4 : 2;
+      const configuredTables = state.tableCount;
+      const rounds = [];
+
+      if (total < perTable) {
+        for (let r = 1; r <= 6; r++) {
+          const emptyTables = Array.from({ length: configuredTables }, () => []);
+          rounds.push({ round: r, mode, courts: emptyTables, sitOut: [...present] });
+        }
+        state.rounds = rounds;
+        saveStateLocally();
+        return;
+      }
+
+      const basePool = randomize ? fisherYatesShuffle(present) : [...present];
+      const activeTables = getEffectiveTableCount(total, configuredTables, mode);
+      const playingCount = activeTables * perTable;
+      const sitOutCount = total - playingCount;
+      const playCounts = new Map(basePool.map(m => [m.rank, 0]));
+
+      for (let r = 1; r <= 6; r++) {
+        const stepOffset = sitOutCount > 0 ? Math.max(1, sitOutCount) : 3;
+        const ordered = [...basePool].sort((a, b) => {
+          const diff = (playCounts.get(a.rank) || 0) - (playCounts.get(b.rank) || 0);
+          if (diff !== 0) return diff;
+          const idxA = (basePool.indexOf(a) + (r - 1) * stepOffset) % total;
+          const idxB = (basePool.indexOf(b) + (r - 1) * stepOffset) % total;
+          return idxA - idxB;
+        });
+
+        const activePlayers = ordered.slice(0, playingCount);
+        const sitOutPlayers = ordered.slice(playingCount, playingCount + sitOutCount);
+
+        activePlayers.forEach(p => {
+          playCounts.set(p.rank, (playCounts.get(p.rank) || 0) + 1);
+        });
+
+        activePlayers.sort((a, b) => {
+          if (a.rank !== b.rank) return a.rank - b.rank;
+          return getGradeScore(a.grade) - getGradeScore(b.grade);
+        });
+
+        const tables = Array.from({ length: configuredTables }, () => []);
+
+        if (mode === 'doubles') {
+          for (let t = 0; t < activeTables; t++) {
+            const g = activePlayers.slice(t * 4, t * 4 + 4);
+            if (g.length === 4) {
+              if (r % 3 === 1) {
+                tables[t] = [g[0], g[3], g[1], g[2]];
+              } else if (r % 3 === 2) {
+                tables[t] = [g[0], g[2], g[1], g[3]];
+              } else {
+                tables[t] = [g[0], g[1], g[2], g[3]];
+              }
+            }
+          }
+        } else {
+          for (let t = 0; t < activeTables; t++) {
+            const idx1 = t * 2;
+            const idx2 = t * 2 + 1;
+            if (r % 2 === 0 && t + 1 < activeTables) {
+              const next1 = (t + 1) * 2;
+              const next2 = (t + 1) * 2 + 1;
+              tables[t] = [activePlayers[idx1], activePlayers[next2]];
+              tables[t + 1] = [activePlayers[next1], activePlayers[idx2]];
+              t++;
+            } else {
+              tables[t] = [activePlayers[idx1], activePlayers[idx2]];
+            }
+          }
+        }
+
+        rounds.push({
+          round: r,
+          mode,
+          courts: tables,
+          sitOut: sitOutPlayers
+        });
+      }
+
+      state.rounds = rounds;
+      saveStateLocally();
+    }
+
+    function setMatchMode(mode) {
+      if (state.matchMode === mode) return;
+      state.matchMode = mode;
+      generateAllRounds(false);
+      syncToCloud(false);
+      renderScreen();
+      showToast(mode === 'doubles' ? '복식(2 vs 2) 모드로 전환되었습니다.' : '단식(1 vs 1) 모드로 전환되었습니다.');
+    }
+
+    function setTableCount(count) {
+      const num = Math.max(2, Math.min(8, Number(count)));
+      state.tableCount = num;
+      generateAllRounds(false);
+      syncToCloud(false);
+      renderScreen();
+      showToast(`운영 탁구대가 ${num}대로 설정되었습니다.`);
+    }
+
+    // =========================================================================
+    // 4. 화면 라우팅 및 공통 헤더
+    // =========================================================================
+    function navigateTo(screen) {
+      state.screen = screen;
+      state.selectedRankIdx = null;
+      if (screen === 'ranks') {
+        state.rankBackup = state.members.map(m => ({ ...m }));
+      }
+      if (screen === 'schedule_absent') {
+        ensureCurrentMonthAbsentPlan();
+      }
+      if (screen === 'attendance') {
+        ensureCurrentMonthAbsentPlan();
+        applyAbsentPlanForDate(state.selectedAttendanceDate, true);
+      }
+      if ((screen === 'match' || screen === 'schedule') && state.rounds.length === 0) {
+        generateAllRounds();
+      }
+      renderScreen();
+    }
+
+    function renderBottomNav() {
+      const navItems = [
+        { id: 'match', label: '게임배정', icon: '<polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"></polygon><circle cx="12" cy="12" r="9"></circle>' },
+        { id: 'schedule', label: '전체배정', icon: '<rect x="3" y="6" width="18" height="12" rx="2"></rect><line x1="12" y1="6" x2="12" y2="18"></line><line x1="3" y1="12" x2="21" y2="12"></line>' },
+        { id: 'schedule_absent', label: '결석예정', icon: '<rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line>' },
+        { id: 'attendance', label: '결석체크', icon: '<circle cx="12" cy="12" r="9"></circle><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line>' },
+        { id: 'members', label: '회원등록', icon: '<circle cx="12" cy="8" r="3.5"></circle><path d="M5 19c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5"></path>' },
+        { id: 'ranks', label: '순위조정', icon: '<path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"></path>' }
+      ];
+
+      return `
+        <nav class="sticky bottom-0 z-30 bg-white/95 backdrop-blur-xs border-t border-slate-200 px-1 py-1.5 grid grid-cols-6 gap-0.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)]">
+          ${navItems.map(item => {
+            const active = state.screen === item.id;
+            return `
+              <button onclick="navigateTo('${item.id}')" class="flex flex-col items-center justify-center py-1.5 rounded-xl transition active:scale-95 ${active ? 'bg-blue-50 text-blue-700 font-black' : 'text-slate-500 hover:bg-slate-50 font-bold'}">
+                <svg class="w-4 h-4 mb-0.5 ${active ? 'text-blue-700' : 'text-slate-400'}" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  ${item.icon}
+                </svg>
+                <span class="text-[9.5px] tracking-tighter">${item.label}</span>
+              </button>
+            `;
+          }).join('')}
+        </nav>
+      `;
+    }
+
+    function renderSubHeader(title, rightHtml = '', showDate = false) {
+      const refreshBtn = getConfiguredSheetUrl() ? `
+        <button onclick="syncFromCloud(true)" class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center active:scale-95 transition" title="구글 시트 최신 데이터 새로고침">
+          <svg class="w-4 h-4 ${state.isSyncing ? 'animate-spin' : ''}" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+        </button>
+      ` : '';
+
+      return `
+        <header class="top-header px-4 py-3 text-white flex items-center justify-between sticky top-0 z-30">
+          <button onclick="navigateTo('home')" class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center active:scale-95 transition" title="홈으로">
+            <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5.5 9.5V20h13V9.5" />
+            </svg>
+          </button>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base font-black tracking-tight text-white">${title}</h1>
+            ${showDate ? `<span class="text-xs font-bold text-blue-200">${getFormattedDate()}</span>` : ''}
+          </div>
+          <div class="min-w-[32px] flex items-center justify-end gap-1.5">
+            ${refreshBtn}
+            ${rightHtml}
+          </div>
+        </header>
+      `;
+    }
+
+    // [화면 1] 메인 홈 화면 (우일신 탁구클럽 - 딥 블루/네이비 코트 & 오렌지/화이트 탁구공 테마)
+    function renderHomeScreen() {
+      const presentCount = getPresentMembers().length;
+      const totalActive = getActiveMembers().length;
+      const sheetUrl = getConfiguredSheetUrl();
+
+      let statusDotClass = 'bg-amber-300';
+      let statusLabel = '시트 미연결';
+      if (state.isSyncing) {
+        statusDotClass = 'bg-sky-300 animate-ping';
+        statusLabel = '시트 동기화 중...';
+      } else if (sheetUrl) {
+        statusDotClass = 'bg-emerald-400';
+        statusLabel = '시트 공유 중';
+      }
+
+      return `
+        <div class="flex-1 flex flex-col bg-[#f1f5f9] select-none overflow-hidden">
+          <!-- 상단 딥 블루 & 네이비 탁구 테이블 히어로 섹션 -->
+          <div class="court-bg text-white px-5 pt-6 pb-8 rounded-b-[34px] shadow-xl relative overflow-hidden">
+            <!-- 탁구대 백색 라인 배경 그래픽 -->
+            <div class="absolute inset-0 pointer-events-none opacity-20">
+              <div class="w-[150%] h-[2px] bg-white absolute top-20 -left-10 -rotate-12"></div>
+              <div class="w-[2px] h-full bg-white absolute left-[54%] top-0 rotate-12"></div>
+              <div class="w-[150%] h-[1px] border-t border-dashed border-white absolute bottom-14 -left-8 -rotate-12"></div>
+            </div>
+
+            <!-- 상단 영문 클럽 배지 & 우측 상단 시트 동기화 상태 배지 -->
+            <div class="relative z-10 flex items-center justify-between gap-2 mb-3.5">
+              <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/20 backdrop-blur-xs">
+                <span class="w-2.5 h-2.5 rounded-full bg-[#f97316] ring-2 ring-white/40"></span>
+                <span class="text-[10px] font-extrabold tracking-wider text-blue-100">WOOILSIN TABLE TENNIS CLUB</span>
+              </div>
+
+              <button onclick="openSheetConfigModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#091526]/80 hover:bg-[#091526] border border-white/20 backdrop-blur-xs active:scale-95 transition shrink-0" title="구글 시트 동기화 상태 및 URL 설정">
+                <span class="w-2 h-2 rounded-full ${statusDotClass}"></span>
+                <span class="text-[11px] font-extrabold text-white tracking-tight">${statusLabel}</span>
+              </button>
+            </div>
+
+            <!-- 타이틀 & 서브타이틀 -->
+            <div class="relative z-10 mb-5">
+              <h1 class="text-[31px] font-black tracking-tight leading-tight text-white drop-shadow-xs">
+                우일신 탁구클럽
+              </h1>
+              <p class="text-[12.5px] font-bold text-blue-200 mt-1">
+                부수별 밸런스 매칭 · ${state.tableCount}탁구대 ${state.matchMode === 'doubles' ? '복식' : '단식'} 자동 순환
+              </p>
+            </div>
+
+            <!-- 중단 일정 카드(좌측) + 셰이크핸드 탁구 라켓 & 탁구공 일러스트(우측) -->
+            <div class="relative z-10 grid grid-cols-12 items-center gap-2">
+              <div class="col-span-7 space-y-2.5">
+                <div class="bg-[#091933]/75 border border-white/15 rounded-2xl px-4 py-2.5 backdrop-blur-xs">
+                  <div class="text-[10px] font-black text-[#fb923c] tracking-wider">RALLY</div>
+                  <div class="text-[15px] font-black text-white mt-0.5">${state.rallyTime}</div>
+                </div>
+                <div class="bg-[#091933]/75 border border-white/15 rounded-2xl px-4 py-2.5 backdrop-blur-xs">
+                  <div class="text-[10px] font-black text-[#fb923c] tracking-wider">GAME</div>
+                  <div class="text-[15px] font-black text-white mt-0.5">${state.gameTime}</div>
+                </div>
+                <div class="bg-[#091933]/75 border border-white/15 rounded-2xl px-3 py-2.5 backdrop-blur-xs flex items-center justify-between gap-1.5">
+                  <div class="min-w-0">
+                    <div class="text-[10px] font-black text-[#fb923c] tracking-wider">TABLES</div>
+                    <div class="flex items-center gap-1 mt-0.5 whitespace-nowrap">
+                      <span class="text-[12.5px] font-black text-white tracking-tight">${state.tableCount} TABLE</span>
+                      <select onchange="setTableCount(this.value)" aria-label="탁구대 개수 선택" class="bg-white/15 text-white text-[10px] font-black rounded px-1 py-0.5 border border-white/25 focus:outline-none">
+                        ${[2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}" class="text-slate-900" ${state.tableCount === n ? 'selected' : ''}>${n}대</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+                  <div class="text-right shrink-0">
+                    <div class="text-[10px] font-black text-blue-300 tracking-wider">ATTEND</div>
+                    <div class="mt-0.5 px-2 py-0.5 rounded-lg bg-blue-500/30 border border-blue-300/30 text-[11px] font-black text-white whitespace-nowrap">
+                      출석 ${presentCount}/${totalActive}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 우측 셰이크핸드 탁구 라켓(적색/흑색 러버) & 3성 탁구공 SVG -->
+              <div class="col-span-5 flex flex-col items-center justify-center relative">
+                <svg viewBox="0 0 180 210" class="w-36 h-44 drop-shadow-2xl">
+                  <ellipse cx="92" cy="196" rx="48" ry="8" fill="rgba(5, 15, 35, 0.45)"/>
+                  <g transform="rotate(-26 86 102)">
+                    <ellipse cx="86" cy="76" rx="48" ry="54" fill="#d97706" stroke="#78350f" stroke-width="2.5"/>
+                    <ellipse cx="84" cy="74" rx="46" ry="52" fill="#dc2626" stroke="#991b1b" stroke-width="2"/>
+                    <path d="M52 52 Q78 28 112 46" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="5" stroke-linecap="round"/>
+                    <path d="M40 62 A46 52 0 0 1 128 62" fill="none" stroke="#0f172a" stroke-width="4.5"/>
+                    <rect x="66" y="106" width="36" height="11" rx="3" fill="#7f1d1d" opacity="0.85"/>
+                    <text x="84" y="114" text-anchor="middle" fill="#fecaca" font-size="6.5" font-weight="900" font-family="sans-serif">ITTF PRO</text>
+                    <path d="M74 122 L94 122 L98 174 Q84 180 70 174 Z" fill="#b45309" stroke="#78350f" stroke-width="2"/>
+                    <path d="M79 123 L83 123 L84 175 L78 175 Z" fill="#1e3a8a"/>
+                    <path d="M85 123 L89 123 L90 175 L86 175 Z" fill="#f97316"/>
+                    <rect x="78" y="160" width="12" height="7" rx="2" fill="#f8fafc" stroke="#0f172a" stroke-width="1"/>
+                  </g>
+                  <g transform="translate(136, 118)">
+                    <circle cx="0" cy="0" r="19" fill="#f97316" stroke="#c2410c" stroke-width="1.5"/>
+                    <circle cx="-6" cy="-6" r="5" fill="rgba(255,255,255,0.35)"/>
+                    <text x="0" y="3" text-anchor="middle" fill="#fff7ed" font-size="7" font-weight="900" font-family="sans-serif">★★★</text>
+                    <text x="0" y="10" text-anchor="middle" fill="#ffedd5" font-size="5.5" font-weight="800" font-family="sans-serif">40+</text>
+                  </g>
+                  <g transform="translate(124, 162)">
+                    <circle cx="0" cy="0" r="21" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+                    <circle cx="-7" cy="-7" r="6" fill="rgba(226,232,240,0.6)"/>
+                    <text x="0" y="2" text-anchor="middle" fill="#dc2626" font-size="7.5" font-weight="900" font-family="sans-serif">★★★</text>
+                    <text x="0" y="10" text-anchor="middle" fill="#1e3a8a" font-size="6" font-weight="900" font-family="sans-serif">40+ PRO</text>
+                  </g>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- 하단 카드형 바로가기 메뉴 -->
+          <div class="flex-1 px-4 pt-4 pb-5 flex flex-col justify-center gap-3">
+            <!-- 상단 2개 주요 카드 (게임배정 / 전체배정) -->
+            <div class="grid grid-cols-2 gap-3">
+              <button onclick="navigateTo('match')" class="rounded-[24px] p-4.5 text-center text-white shadow-md hover:brightness-105 active:scale-95 transition flex flex-col items-center justify-center min-h-[112px]"
+                style="background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);">
+                <div class="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
+                  <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"></polygon>
+                  </svg>
+                </div>
+                <div class="mt-3 text-center">
+                  <div class="text-lg font-black tracking-tight leading-snug">게임배정</div>
+                  <div class="text-[11px] font-bold text-white/90 mt-0.5">라운드별 탁구대 대진</div>
+                </div>
+              </button>
+
+              <button onclick="navigateTo('schedule')" class="rounded-[24px] p-4.5 text-center text-white shadow-md hover:brightness-105 active:scale-95 transition flex flex-col items-center justify-center min-h-[112px]"
+                style="background: linear-gradient(135deg, #1d4ed8 0%, #0f294a 100%);">
+                <div class="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
+                  <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <rect x="3" y="6" width="18" height="12" rx="2"></rect>
+                    <line x1="12" y1="6" x2="12" y2="18"></line>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                  </svg>
+                </div>
+                <div class="mt-3 text-center">
+                  <div class="text-lg font-black tracking-tight leading-snug">전체배정</div>
+                  <div class="text-[11px] font-bold text-blue-100 mt-0.5">1~6라운드 전체표</div>
+                </div>
+              </button>
+            </div>
+
+            <!-- 하단 4개 서브 카드 (결석예정 / 결석체크 / 회원등록 / 순위조정) -->
+            <div class="grid grid-cols-2 gap-2.5">
+              <button onclick="navigateTo('schedule_absent')" class="bg-white rounded-[22px] py-3.5 px-3 border border-slate-200/80 shadow-xs hover:shadow-md active:scale-95 transition flex items-center gap-3 text-left">
+                <div class="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                  </svg>
+                </div>
+                <div>
+                  <div class="text-sm font-black text-slate-900">결석예정</div>
+                  <div class="text-[10px] font-bold text-slate-400 mt-0.5">${getCurrentYYMM()} 월·수·금 등록</div>
+                </div>
+              </button>
+
+              <button onclick="navigateTo('attendance')" class="bg-white rounded-[22px] py-3.5 px-3 border border-slate-200/80 shadow-xs hover:shadow-md active:scale-95 transition flex items-center gap-3 text-left">
+                <div class="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <line x1="9" y1="9" x2="15" y2="15"></line>
+                    <line x1="15" y1="9" x2="9" y2="15"></line>
+                  </svg>
+                </div>
+                <div>
+                  <div class="text-sm font-black text-slate-900">결석체크</div>
+                  <div class="text-[10px] font-bold text-slate-400 mt-0.5">결석자 자동제외</div>
+                </div>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <button onclick="navigateTo('members')" class="bg-white rounded-[22px] py-3.5 px-3 border border-slate-200/80 shadow-xs hover:shadow-md active:scale-95 transition flex items-center gap-3 text-left">
+                <div class="w-10 h-10 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <circle cx="12" cy="8" r="3.5"></circle>
+                    <path d="M5 19c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5"></path>
+                  </svg>
+                </div>
+                <div>
+                  <div class="text-sm font-black text-slate-900">회원등록</div>
+                  <div class="text-[10px] font-bold text-slate-400 mt-0.5">본명·약칭·부수</div>
+                </div>
+              </button>
+
+              <button onclick="navigateTo('ranks')" class="bg-white rounded-[22px] py-3.5 px-3 border border-slate-200/80 shadow-xs hover:shadow-md active:scale-95 transition flex items-center gap-3 text-left">
+                <div class="w-10 h-10 rounded-full bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                    <path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"></path>
+                  </svg>
+                </div>
+                <div>
+                  <div class="text-sm font-black text-slate-900">순위조정</div>
+                  <div class="text-[10px] font-bold text-slate-400 mt-0.5">시드·조 편성</div>
+                </div>
+              </button>
+            </div>
+
+            <div class="pt-0.5 text-center">
+              <span class="text-[11px] font-bold tracking-wider text-slate-400">Copyright JIMAROMA</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // [화면 2-1] 결석예정 시트 (YYMM / 월·수·금 날짜 열 / 노란색 당번 2행 / 1~16번 결석자 직접입력 & 선택)
+    function renderAbsentPlanScreen() {
+      ensureCurrentMonthAbsentPlan();
+      const yymm = state.absentPlanMonth;
+      const mwfDates = getMWFDatesForYYMM(yymm);
+      const activeMembers = getActiveMembers();
+      const todayIso = getTodayISO();
+
+      return `
+        <div class="p-2.5 flex-1 flex flex-col justify-between gap-2 bg-white overflow-hidden">
+          <div class="flex items-center justify-between text-[10.5px] font-bold text-slate-600 px-0.5">
+            <span>※ <b>${yymm.slice(0, 2)}년 ${Number(yymm.slice(2, 4))}월</b> 월·수·금 시트 (직접 입력 또는 이름 선택)</span>
+            <span class="text-emerald-700 font-black">최대 ${MAX_MEMBERS}명 · 당월유지</span>
+          </div>
+
+          <datalist id="club-member-names-datalist">
+            ${activeMembers.map(m => `<option value="${m.name}"></option>`).join('')}
+          </datalist>
+
+          <!-- 구글 시트 스타일 가로 스크롤 테이블 -->
+          <div class="flex-1 overflow-auto border border-slate-400 rounded-xl shadow-xs bg-white relative">
+            <table class="border-collapse text-center text-[11px] min-w-max">
+              <thead class="sticky top-0 z-20">
+                <tr>
+                  <th class="sticky left-0 z-30 w-14 min-w-[56px] bg-white border-b border-r-2 border-slate-400 py-2 font-black text-slate-900 text-xs">
+                    ${yymm}
+                  </th>
+                  ${mwfDates.map(d => {
+                    const isToday = d.iso === todayIso;
+                    const isSelected = d.iso === state.selectedAttendanceDate;
+                    return `
+                      <th onclick="selectAbsentPlanDate('${d.iso}')" class="w-24 min-w-[92px] border-b border-r border-slate-400 py-1.5 px-1 font-black text-slate-950 cursor-pointer transition ${isSelected ? 'bg-[#00e600] ring-2 ring-inset ring-blue-700' : (isToday ? 'bg-[#4dff4d]' : 'bg-[#19ff19] hover:bg-[#33ff33]')}">
+                        <div class="flex items-center justify-center gap-1">
+                          <span>${d.headerText}</span>
+                          <button onclick="event.stopPropagation(); applyDatePlanAndGoAttendance('${d.iso}')" title="이 날짜 결석체크에 바로 반영" class="px-1 py-0.2 rounded bg-slate-900/80 text-white text-[8.5px] font-bold hover:bg-slate-950">적용</button>
+                        </div>
+                      </th>
+                    `;
+                  }).join('')}
+                </tr>
+              </thead>
+              <tbody>
+                <!-- 노란색 당번 2행 -->
+                ${[0, 1].map(dutyIdx => `
+                  <tr>
+                    <td class="sticky left-0 z-10 bg-[#ffff00] border-b border-r-2 border-slate-400 py-1.5 font-black text-slate-900">
+                      당번
+                    </td>
+                    ${mwfDates.map(d => {
+                      const val = state.absentPlanData[d.iso]?.duty?.[dutyIdx] || '';
+                      return `
+                        <td class="bg-[#ffff00] border-b border-r border-slate-400 p-0">
+                          <input type="text" list="club-member-names-datalist" value="${val}" placeholder="-"
+                            onfocus="selectAbsentPlanDate('${d.iso}')"
+                            onchange="updateAbsentPlanDuty('${d.iso}', ${dutyIdx}, this.value)"
+                            class="w-full h-7 px-1 text-center text-[11px] font-extrabold text-slate-950 bg-transparent focus:bg-amber-200/80 focus:outline-none" />
+                        </td>
+                      `;
+                    }).join('')}
+                  </tr>
+                `).join('')}
+
+                <!-- 1번 ~ 33번 결석 예정자 행 -->
+                ${Array.from({ length: MAX_MEMBERS }, (_, rowIdx) => `
+                  <tr>
+                    <td class="sticky left-0 z-10 bg-slate-50 border-b border-r-2 border-slate-400 py-1 font-black text-slate-700">
+                      ${rowIdx + 1}
+                    </td>
+                    ${mwfDates.map(d => {
+                      const val = state.absentPlanData[d.iso]?.absents?.[rowIdx] || '';
+                      const pureName = extractPureMemberName(val);
+                      const isRegistered = pureName && activeMembers.some(m => m.name === pureName);
+                      const isSelectedCol = d.iso === state.selectedAttendanceDate;
+                      return `
+                        <td class="border-b border-r border-slate-300 p-0 ${val ? 'bg-rose-50/70' : (isSelectedCol ? 'bg-emerald-50/35' : 'bg-white')}">
+                          <input type="text" list="club-member-names-datalist" value="${val}" placeholder=""
+                            onfocus="selectAbsentPlanDate('${d.iso}')"
+                            onchange="updateAbsentPlanSlot('${d.iso}', ${rowIdx}, this.value)"
+                            class="w-full h-7 px-1 text-center text-[11px] ${isRegistered ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-700'} bg-transparent focus:bg-blue-50 focus:outline-none" />
+                        </td>
+                      `;
+                    }).join('')}
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 하단 빠른 회원 선택 도우미 & 저장/결석체크 반영 컨트롤 -->
+          <div class="pt-1.5 border-t border-slate-200 bg-slate-50/90 p-2 rounded-xl space-y-1.5">
+            <div class="flex items-center gap-1.5">
+              <select id="quick-plan-date" onchange="selectAbsentPlanDate(this.value)" class="h-7 px-1.5 border border-emerald-500 rounded-lg bg-emerald-50 text-[11px] font-black text-emerald-950">
+                ${mwfDates.map(d => `<option value="${d.iso}" ${d.iso === state.selectedAttendanceDate ? 'selected' : ''}>${d.headerText}</option>`).join('')}
+              </select>
+              <select id="quick-plan-member" class="flex-1 h-7 px-1.5 border border-slate-300 rounded-lg bg-white text-[11px] font-bold text-slate-800">
+                <option value="">-- 회원 선택 추가 --</option>
+                ${activeMembers.map(m => `<option value="${m.name}">${m.name}</option>`).join('')}
+              </select>
+              <button onclick="quickAddMemberToPlan()" class="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black active:scale-95 transition shrink-0">
+                + 추가
+              </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-bold text-slate-500">※ 직접 입력 예: <b>이정훈</b>, <b>안경자</b> (회원 이름 입력)</span>
+              <button onclick="saveAbsentPlanAndSync()" class="px-4 py-1.5 rounded-full bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-black shadow-md active:scale-95 transition shrink-0">
+                💾 결석예정 저장 &amp; 반영
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function updateAbsentPlanDuty(dateIso, dutyIdx, val) {
+      ensureCurrentMonthAbsentPlan();
+      const pureName = extractPureMemberName(val);
+      const mwfDates = getMWFDatesForYYMM(state.absentPlanMonth);
+
+      // 해당 월의 해당 당번 행이 아직 비어 있는(처음 등록하는) 상태인지 확인
+      const hasExistingOtherDates = mwfDates.some(
+        d => d.iso !== dateIso && (state.absentPlanData[d.iso]?.duty?.[dutyIdx] || '').trim() !== ''
+      );
+
+      state.absentPlanData[dateIso].duty[dutyIdx] = pureName;
+
+      // 해당 월에 처음 등록하는 순간 모든 월·수·금 날짜에 자동 배정
+      if (pureName && !hasExistingOtherDates) {
+        mwfDates.forEach(d => {
+          state.absentPlanData[d.iso].duty[dutyIdx] = pureName;
+        });
+        showToast(`${Number(state.absentPlanMonth.slice(2, 4))}월 전체 일정의 당번 ${dutyIdx + 1}번에 '${pureName}' 자동 배정 완료`);
+      }
+
+      saveStateLocally();
+      renderScreen();
+    }
+
+    function selectAbsentPlanDate(dateIso) {
+      if (!dateIso || state.selectedAttendanceDate === dateIso) return;
+      state.selectedAttendanceDate = dateIso;
+      saveStateLocally();
+      renderScreen();
+    }
+
+    function updateAbsentPlanSlot(dateIso, rowIdx, val) {
+      ensureCurrentMonthAbsentPlan();
+      state.selectedAttendanceDate = dateIso;
+      state.absentPlanData[dateIso].absents[rowIdx] = extractPureMemberName(val);
+      applyAbsentPlanForDate(dateIso, true);
+      renderScreen();
+    }
+
+    function quickAddMemberToPlan() {
+      const dateIso = document.getElementById('quick-plan-date')?.value || state.selectedAttendanceDate;
+      const memberName = document.getElementById('quick-plan-member')?.value;
+      if (!dateIso || !memberName) {
+        showToast('날짜와 추가할 회원을 선택해 주세요.');
+        return;
+      }
+      ensureCurrentMonthAbsentPlan();
+      const list = state.absentPlanData[dateIso].absents;
+      const alreadyIdx = list.findIndex(item => extractPureMemberName(item) === memberName);
+      if (alreadyIdx !== -1) {
+        showToast(`'${memberName}' 회원은 이미 해당 날짜에 등록되어 있습니다.`);
+        return;
+      }
+      const emptyIdx = list.findIndex(item => !item || item.trim() === '');
+      if (emptyIdx === -1) {
+        showToast(`해당 날짜의 ${MAX_MEMBERS}개 슬롯이 모두 찼습니다.`);
+        return;
+      }
+      list[emptyIdx] = memberName;
+      state.selectedAttendanceDate = dateIso;
+      applyAbsentPlanForDate(dateIso, true);
+      syncToCloud(false);
+      renderScreen();
+      const mwf = getMWFDatesForYYMM(state.absentPlanMonth).find(d => d.iso === dateIso);
+      showToast(`${mwf ? mwf.headerText : dateIso} 결석예정에 '${memberName}' 추가 완료`);
+    }
+
+    function applyDatePlanAndGoAttendance(dateIso) {
+      state.selectedAttendanceDate = dateIso;
+      const count = applyAbsentPlanForDate(dateIso, true);
+      state.screen = 'attendance';
+      renderScreen();
+      showToast(`${dateIso} 결석예정 ${count}명이 결석체크에 자동 반영되었습니다.`);
+    }
+
+    function saveAbsentPlanAndSync() {
+      applyAbsentPlanForDate(state.selectedAttendanceDate, false);
+      syncToCloud(true);
+      renderScreen();
+    }
+
+    // [화면 2] 회원 등록 (최대 33명: 3열 × 11행 배치 + 본명·약칭·부수 관리 + 약칭 중복 체크 결과 표시)
+    function renderMembersScreen() {
+      const cols = [
+        state.members.slice(0, 11),
+        state.members.slice(11, 22),
+        state.members.slice(22, 33)
+      ];
+      const offsets = [0, 11, 22];
+
+      const aliasCountMap = {};
+      state.members.forEach(m => {
+        if (m.name && m.alias) {
+          aliasCountMap[m.alias] = (aliasCountMap[m.alias] || 0) + 1;
+        }
+      });
+
+      const renderCell = (m, idx) => {
+        const hasName = m.name.trim() !== '';
+        const isDupAlias = hasName && m.alias && aliasCountMap[m.alias] > 1;
+        return `
+          <div class="flex items-center gap-0.5 mb-1">
+            <span class="w-4 h-6 rounded border border-slate-500 bg-slate-50 text-slate-800 flex items-center justify-center text-[9px] font-black shrink-0">${m.rank}</span>
+            <div class="flex-1 min-w-0 h-6 border border-slate-300 rounded bg-white flex items-center px-0.5 focus-within:border-blue-600">
+              <input type="text" value="${m.name}" placeholder="-"
+                onchange="updateMemberField(${idx}, 'name', this.value)"
+                class="w-full min-w-0 text-[10.5px] font-bold text-slate-900 bg-transparent focus:outline-none px-0.5" />
+              ${hasName ? `
+                <input type="text" value="${m.alias}" maxlength="2" placeholder="약"
+                  onchange="updateMemberField(${idx}, 'alias', this.value)"
+                  title="약칭 입력"
+                  class="w-5 h-4 text-center text-[9px] font-black rounded border ${isDupAlias ? 'border-rose-500 bg-rose-100 text-rose-700 ring-1 ring-rose-400' : 'border-orange-200 bg-orange-50 text-orange-700'} focus:outline-none mr-0.5 shrink-0" />
+                <select onchange="updateMemberGrade(${idx}, this.value)" class="text-[8.5px] font-black text-blue-700 bg-blue-50 rounded px-0.5 py-0.5 focus:outline-none shrink-0" title="부수 선택">
+                  ${GRADE_OPTIONS.map(g => `<option value="${g}" ${m.grade === g ? 'selected' : ''}>${g}</option>`).join('')}
+                </select>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      };
+
+      const activeList = state.members.filter(m => m.name && m.name.trim() !== '');
+      const bulkNamesText = activeList.map(m => m.name).join(',');
+      const bulkAliasesText = activeList.map(m => m.alias || m.name.slice(-1)).join(',');
+      const dupReport = state.aliasDuplicateReport;
+
+      return `
+        <div class="p-2.5 flex-1 flex flex-col justify-start gap-2 bg-white">
+          <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 px-0.5">
+            <span>※ 최대 33명 (본명 · 주황칸 약칭 · 파란칸 부수)</span>
+            <span class="text-blue-700 font-black">등록 ${activeList.length}/${MAX_MEMBERS}명</span>
+          </div>
+
+          <!-- 1~33번 3열 × 11행 한눈에 보기 그리드 -->
+          <div class="grid grid-cols-3 gap-1">
+            ${cols.map((col, cIdx) => `
+              <div>${col.map((m, i) => renderCell(m, offsets[cIdx] + i)).join('')}</div>
+            `).join('')}
+          </div>
+
+          <!-- 일괄 명단 & 약칭 목록 편집 영역 -->
+          <div class="pt-2 border-t border-slate-200 space-y-1.5 bg-slate-50/80 p-2 rounded-xl">
+            <div class="flex items-stretch gap-1.5">
+              <div class="w-11 border border-slate-500 rounded flex flex-col items-center justify-center text-[9.5px] font-black text-slate-800 bg-white leading-tight shrink-0 py-1">
+                <span>회원</span>
+                <span>본명</span>
+                <span>목록</span>
+              </div>
+              <textarea id="bulk-names-input" rows="2" placeholder="이석제,이정훈,조성덕..."
+                class="flex-1 border border-slate-300 rounded-lg p-1.5 text-[10.5px] text-slate-800 bg-white focus:border-blue-600 focus:outline-none leading-snug">${bulkNamesText}</textarea>
+            </div>
+
+            <div class="flex items-stretch gap-1.5">
+              <div class="w-11 border border-orange-500 rounded flex flex-col items-center justify-center text-[9.5px] font-black text-orange-800 bg-orange-50 leading-tight shrink-0 py-1">
+                <span>회원</span>
+                <span>약칭</span>
+                <span>목록</span>
+              </div>
+              <textarea id="bulk-aliases-input" rows="2" placeholder="제,훈,조,술..."
+                class="flex-1 border border-slate-300 rounded-lg p-1.5 text-[10.5px] text-slate-800 bg-white focus:border-orange-500 focus:outline-none leading-snug">${bulkAliasesText}</textarea>
+            </div>
+
+            ${dupReport ? `
+              <div class="rounded-lg px-2.5 py-1.5 text-[10.5px] border ${dupReport.hasDuplicates ? 'bg-rose-50 border-rose-300 text-rose-800' : 'bg-emerald-50 border-emerald-300 text-emerald-800'}">
+                ${dupReport.hasDuplicates
+                  ? `<div class="font-black">⚠️ 중복된 약칭이 발견되었습니다 (${dupReport.items.length}건):</div>
+                     <div class="mt-0.5 font-bold leading-snug">${dupReport.items.map(it => `• 약칭 <b>[${it.alias}]</b> : ${it.members.join(', ')}`).join('<br/>')}</div>`
+                  : `<div class="font-black">✅ 모든 등록 회원의 약칭이 중복 없이 고유합니다.</div>`
+                }
+              </div>
+            ` : ''}
+
+            <div class="flex items-center justify-between gap-1 pt-0.5">
+              <div class="flex items-center gap-1">
+                <button onclick="resetToDefaultMembers()" class="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-black transition">
+                  초기화
+                </button>
+                <button onclick="checkDuplicateAliases()" class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-black transition">
+                  🔍 약칭 중복 체크
+                </button>
+              </div>
+              <button onclick="saveBulkMembers()" class="px-4 py-1.5 rounded-full bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-black shadow-md active:scale-95 transition">
+                💾 저장
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function checkDuplicateAliases() {
+      const aliasGroups = {};
+      state.members.forEach(m => {
+        const name = (m.name || '').trim();
+        const alias = (m.alias || '').trim();
+        if (!name || !alias) return;
+        if (!aliasGroups[alias]) aliasGroups[alias] = [];
+        aliasGroups[alias].push(`${m.rank}번 ${name}`);
+      });
+
+      const dupItems = Object.entries(aliasGroups)
+        .filter(([, list]) => list.length > 1)
+        .map(([alias, members]) => ({ alias, members }));
+
+      state.aliasDuplicateReport = {
+        hasDuplicates: dupItems.length > 0,
+        items: dupItems
+      };
+
+      renderScreen();
+      if (dupItems.length > 0) {
+        showToast(`중복 약칭 ${dupItems.length}건이 발견되었습니다.`);
+      } else {
+        showToast('중복된 약칭이 없습니다.');
+      }
+    }
+
+    function updateMemberField(idx, field, val) {
+      state.members[idx][field] = val.trim();
+      if (field === 'name') {
+        if (!state.members[idx].name) {
+          state.members[idx].alias = '';
+          state.members[idx].present = false;
+        } else {
+          if (!state.members[idx].alias) {
+            state.members[idx].alias = state.members[idx].name.slice(-1);
+          }
+          state.members[idx].present = true;
+        }
+      }
+      state.aliasDuplicateReport = null;
+      generateAllRounds();
+      syncToCloud(false);
+      renderScreen();
+    }
+
+    function updateMemberGrade(idx, grade) {
+      state.members[idx].grade = grade;
+      generateAllRounds();
+      syncToCloud(false);
+      renderScreen();
+      showToast(`${state.members[idx].name} 회원이 '${grade}'로 변경되었습니다.`);
+    }
+
+    function resetToDefaultMembers() {
+      for (let i = 0; i < MAX_MEMBERS; i++) {
+        const init = INITIAL_MEMBERS[i];
+        state.members[i].rank = i + 1;
+        state.members[i].name = init ? init.name : '';
+        state.members[i].alias = init ? init.alias : '';
+        state.members[i].grade = init ? init.grade : '4부';
+        state.members[i].present = init ? !DEFAULT_ABSENT_INDEXES.includes(i + 1) : false;
+      }
+      state.aliasDuplicateReport = null;
+      generateAllRounds();
+      syncToCloud(true);
+      renderScreen();
+      showToast('초기 26명 회원 및 약칭 명단으로 복원되었습니다.');
+    }
+
+    function saveBulkMembers() {
+      const namesRaw = document.getElementById('bulk-names-input').value;
+      const aliasesRaw = document.getElementById('bulk-aliases-input').value;
+      const names = namesRaw.split(',').map(s => s.trim()).filter(s => s !== '');
+      const aliases = aliasesRaw.split(',').map(s => s.trim());
+
+      for (let i = 0; i < MAX_MEMBERS; i++) {
+        const name = names[i] || '';
+        if (!name) {
+          state.members[i].name = '';
+          state.members[i].alias = '';
+          state.members[i].present = false;
+          continue;
+        }
+        const wasEmpty = !state.members[i].name;
+        state.members[i].name = name;
+        state.members[i].alias = aliases[i] ? aliases[i] : name.slice(-1);
+        if (!state.members[i].grade) state.members[i].grade = '4부';
+        if (wasEmpty) state.members[i].present = true;
+      }
+      state.aliasDuplicateReport = null;
+      applyAbsentPlanForDate(state.selectedAttendanceDate, true);
+      syncToCloud(true);
+      renderScreen();
+      showToast('회원 본명 및 약칭 목록이 저장되었습니다.');
+    }
+
+    // [화면 3] 순위 조정 (3열 × 11행 배치 + 드래그 앤 드롭/상하 이동, 4명/구간 랜덤, 취소 및 조 구간 설정)
+    function renderRanksScreen() {
+      const cols = [
+        state.members.slice(0, 11),
+        state.members.slice(11, 22),
+        state.members.slice(22, 33)
+      ];
+      const offsets = [0, 11, 22];
+
+      const renderCell = (m, idx) => {
+        const isSelected = state.selectedRankIdx === idx;
+        const isDragOver = state.dragOverRankIdx === idx && state.draggedRankIdx !== idx;
+        const label = m.name ? formatNameWithAlias(m) : '';
+        return `
+          <div id="rank-row-${idx}"
+            data-rank-idx="${idx}"
+            draggable="true"
+            ondragstart="handleRankDragStart(event, ${idx})"
+            ondragover="handleRankDragOver(event, ${idx})"
+            ondragleave="handleRankDragLeave(event, ${idx})"
+            ondrop="handleRankDrop(event, ${idx})"
+            ondragend="handleRankDragEnd(event)"
+            ontouchstart="handleRankTouchStart(event, ${idx})"
+            ontouchmove="handleRankTouchMove(event)"
+            ontouchend="handleRankTouchEnd(event)"
+            onclick="selectRankRow(${idx})"
+            class="rank-cell flex items-center gap-0.5 mb-1 cursor-grab active:cursor-grabbing select-none transition-transform ${isDragOver ? 'scale-105 ring-2 ring-amber-400 rounded bg-amber-50' : ''}">
+            <span class="w-4 h-6 rounded border ${isSelected ? 'border-blue-700 bg-blue-700 text-white' : (isDragOver ? 'border-amber-500 bg-amber-500 text-white' : 'border-slate-500 bg-slate-50 text-slate-800')} flex items-center justify-center text-[9px] font-black shrink-0">${m.rank}</span>
+            <div class="flex-1 min-w-0 h-6 px-1 border rounded flex items-center justify-between text-[10.5px] leading-none ${isSelected ? 'border-blue-700 bg-blue-50 text-blue-950 font-black ring-1 ring-blue-400' : (isDragOver ? 'border-amber-500 bg-amber-100 text-amber-950 font-black' : 'border-slate-300 bg-white text-slate-800 font-semibold')}">
+              <span class="truncate">${label}</span>
+              ${m.name ? `<span class="text-[8px] font-black text-slate-400 ml-0.5 shrink-0">${m.grade}</span>` : ''}
+            </div>
+          </div>
+        `;
+      };
+
+      const optionsMax = Array.from({ length: MAX_MEMBERS }, (_, i) => i + 1);
+
+      return `
+        <div class="p-2.5 flex-1 flex flex-col justify-start gap-2 bg-white">
+          <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 px-0.5">
+            <span>※ 이름을 길게 끌어(드래그) 원하는 순위 위치에 놓으세요</span>
+          </div>
+
+          <!-- 1~33번 3열 × 11행 한눈에 보기 그리드 -->
+          <div class="grid grid-cols-3 gap-1">
+            ${cols.map((col, cIdx) => `
+              <div>${col.map((m, i) => renderCell(m, offsets[cIdx] + i)).join('')}</div>
+            `).join('')}
+          </div>
+
+          <!-- 조 편성 구간 및 랜덤/이동 컨트롤 -->
+          <div class="pt-2 border-t border-slate-200 flex items-stretch justify-between gap-1.5 bg-slate-50/80 p-2 rounded-xl">
+            <div class="flex items-stretch gap-2">
+              <div class="space-y-1 shrink-0">
+                ${state.groups.map((g, gi) => `
+                  <div class="flex items-center gap-0.5 text-xs">
+                    <select onchange="updateGroupRange(${gi}, 'start', this.value)" class="w-11 h-6 border border-slate-400 rounded px-0.5 font-bold text-slate-800 bg-white text-[11px]">
+                      ${optionsMax.map(n => `<option value="${n}" ${g.start === n ? 'selected' : ''}>${n}</option>`).join('')}
+                    </select>
+                    <span class="text-slate-600 font-bold text-[10px]">~</span>
+                    <select onchange="updateGroupRange(${gi}, 'end', this.value)" class="w-11 h-6 border border-slate-400 rounded px-0.5 font-bold text-slate-800 bg-white text-[11px]">
+                      ${optionsMax.map(n => `<option value="${n}" ${g.end === n ? 'selected' : ''}>${n}</option>`).join('')}
+                    </select>
+                  </div>
+                `).join('')}
+              </div>
+
+              <div class="flex flex-col justify-between py-0.5">
+                <button onclick="shuffleByFour()" class="flex items-center gap-1.5 text-left group active:scale-95 transition">
+                  <span class="w-7 h-7 rounded-full bg-amber-400 group-hover:bg-amber-500 text-white font-black text-xs shadow flex items-center justify-center shrink-0">4</span>
+                  <span class="text-[11px] font-extrabold text-slate-800 whitespace-nowrap">4명 단위 랜덤</span>
+                </button>
+                <button onclick="shuffleWithinGroups()" class="flex items-center gap-1.5 text-left group active:scale-95 transition">
+                  <span class="w-7 h-7 rounded-full bg-emerald-500 group-hover:bg-emerald-600 text-white shadow flex items-center justify-center shrink-0">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                  </span>
+                  <span class="text-[11px] font-extrabold text-slate-800 whitespace-nowrap">설정 구간 랜덤</span>
+                </button>
+                <button onclick="restoreOriginalRanks()" class="flex items-center gap-1.5 text-left group active:scale-95 transition">
+                  <span class="w-7 h-7 rounded-full bg-blue-800 group-hover:bg-blue-900 text-white shadow flex items-center justify-center shrink-0">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M9 14L4 9l5-5" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M20 20v-7a4 4 0 0 0-4-4H4" />
+                    </svg>
+                  </span>
+                  <span class="text-[11px] font-extrabold text-slate-800 whitespace-nowrap">순위 랜덤 취소</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-col justify-between items-end py-0.5 shrink-0">
+              <div class="flex items-center gap-1.5">
+                <button onclick="moveRank(-1)" class="w-8 h-8 rounded-full bg-[#1e3a8a] hover:bg-[#172554] text-white flex items-center justify-center shadow active:scale-90 transition" title="순위 올리기">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></svg>
+                </button>
+                <button onclick="moveRank(1)" class="w-8 h-8 rounded-full bg-[#1e3a8a] hover:bg-[#172554] text-white flex items-center justify-center shadow active:scale-90 transition" title="순위 내리기">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </button>
+              </div>
+
+              <button onclick="saveRanks()" class="w-9 h-9 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shadow-md active:scale-90 transition" title="순위 저장">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                  <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                  <polyline points="7 3 7 8 15 8"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function ensureRankBackup() {
+      if (!state.rankBackup) {
+        state.rankBackup = state.members.map(m => ({ ...m }));
+      }
+    }
+
+    function fisherYatesShuffle(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function shuffleByFour() {
+      ensureRankBackup();
+      const activeList = state.members.filter(m => m.name && m.name.trim() !== '');
+      const emptyList = state.members.filter(m => !m.name || m.name.trim() === '');
+      const shuffled = [];
+
+      for (let i = 0; i < activeList.length; i += 4) {
+        const chunk = activeList.slice(i, i + 4);
+        shuffled.push(...fisherYatesShuffle(chunk));
+      }
+
+      const merged = [...shuffled, ...emptyList];
+      merged.forEach((m, idx) => { m.rank = idx + 1; });
+      state.members = merged;
+      state.selectedRankIdx = null;
+      renderScreen();
+      showToast('1위부터 4명씩 랜덤으로 섞었습니다. (저장 버튼으로 확정)');
+    }
+
+    function shuffleWithinGroups() {
+      ensureRankBackup();
+      const updated = [...state.members];
+      const maxIdx = MAX_MEMBERS - 1;
+
+      state.groups.forEach(g => {
+        const startIdx = Math.max(0, Math.min(maxIdx, Number(g.start) - 1));
+        const endIdx = Math.max(0, Math.min(maxIdx, Number(g.end) - 1));
+        if (startIdx >= endIdx) return;
+
+        const slice = updated.slice(startIdx, endIdx + 1);
+        const named = slice.filter(m => m.name && m.name.trim() !== '');
+        const blanks = slice.filter(m => !m.name || m.name.trim() === '');
+        const mixed = [...fisherYatesShuffle(named), ...blanks];
+
+        for (let i = 0; i < mixed.length; i++) {
+          updated[startIdx + i] = mixed[i];
+        }
+      });
+
+      updated.forEach((m, idx) => { m.rank = idx + 1; });
+      state.members = updated;
+      state.selectedRankIdx = null;
+      renderScreen();
+      showToast('설정된 조 구간 내에서 각각 랜덤으로 섞었습니다.');
+    }
+
+    function restoreOriginalRanks() {
+      if (!state.rankBackup) {
+        showToast('복원할 이전 순위 내역이 없습니다.');
+        return;
+      }
+      state.members = state.rankBackup.map((m, idx) => ({ ...m, rank: idx + 1 }));
+      state.selectedRankIdx = null;
+      renderScreen();
+      showToast('저장 전 원래 순위로 복원되었습니다.');
+    }
+
+    function moveRankToIndex(fromIdx, toIdx) {
+      if (fromIdx === null || toIdx === null || fromIdx === toIdx) return;
+      if (fromIdx < 0 || fromIdx >= state.members.length || toIdx < 0 || toIdx >= state.members.length) return;
+
+      ensureRankBackup();
+      const movedName = state.members[fromIdx].name || `${fromIdx + 1}번`;
+      const [movedItem] = state.members.splice(fromIdx, 1);
+      state.members.splice(toIdx, 0, movedItem);
+      state.members.forEach((m, i) => { m.rank = i + 1; });
+      state.selectedRankIdx = toIdx;
+      renderScreen();
+      showToast(`${movedName} → ${toIdx + 1}위로 이동했습니다.`);
+    }
+
+    function handleRankDragStart(e, idx) {
+      state.draggedRankIdx = idx;
+      state.selectedRankIdx = idx;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(idx));
+      }
+      e.currentTarget.classList.add('opacity-50');
+    }
+
+    function handleRankDragOver(e, idx) {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      if (state.dragOverRankIdx !== idx) {
+        document.querySelectorAll('.rank-cell').forEach(el => {
+          el.classList.remove('scale-105', 'ring-2', 'ring-amber-400', 'rounded', 'bg-amber-50');
+        });
+        state.dragOverRankIdx = idx;
+        if (state.draggedRankIdx !== idx) {
+          e.currentTarget.classList.add('scale-105', 'ring-2', 'ring-amber-400', 'rounded', 'bg-amber-50');
+        }
+      }
+    }
+
+    function handleRankDragLeave(e, idx) {
+      if (state.dragOverRankIdx === idx) {
+        e.currentTarget.classList.remove('scale-105', 'ring-2', 'ring-amber-400', 'rounded', 'bg-amber-50');
+        state.dragOverRankIdx = null;
+      }
+    }
+
+    function handleRankDrop(e, targetIdx) {
+      e.preventDefault();
+      const fromIdx = state.draggedRankIdx;
+      state.draggedRankIdx = null;
+      state.dragOverRankIdx = null;
+      if (fromIdx !== null && fromIdx !== targetIdx) {
+        moveRankToIndex(fromIdx, targetIdx);
+      } else {
+        renderScreen();
+      }
+    }
+
+    function handleRankDragEnd(e) {
+      e.currentTarget.classList.remove('opacity-50');
+      state.draggedRankIdx = null;
+      state.dragOverRankIdx = null;
+      document.querySelectorAll('.rank-cell').forEach(el => {
+        el.classList.remove('scale-105', 'ring-2', 'ring-amber-400', 'rounded', 'bg-amber-50');
+      });
+    }
+
+    let touchDragState = {
+      fromIdx: null,
+      overIdx: null,
+      startX: 0,
+      startY: 0,
+      isDragging: false,
+      ghostEl: null
+    };
+
+    function handleRankTouchStart(e, idx) {
+      if (e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      touchDragState = {
+        fromIdx: idx,
+        overIdx: idx,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        isDragging: false,
+        ghostEl: null
+      };
+    }
+
+    function handleRankTouchMove(e) {
+      if (touchDragState.fromIdx === null || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = Math.abs(touch.clientX - touchDragState.startX);
+      const dy = Math.abs(touch.clientY - touchDragState.startY);
+
+      if (!touchDragState.isDragging) {
+        if (dx < 8 && dy < 8) return;
+        touchDragState.isDragging = true;
+        state.draggedRankIdx = touchDragState.fromIdx;
+
+        const m = state.members[touchDragState.fromIdx];
+        const ghost = document.createElement('div');
+        ghost.className = 'fixed z-50 pointer-events-none px-2.5 py-1 rounded-lg bg-blue-700 text-white text-xs font-black shadow-xl opacity-95 -translate-x-1/2 -translate-y-1/2';
+        ghost.textContent = `${m.rank}. ${formatNameWithAlias(m) || '빈칸'}`;
+        document.body.appendChild(ghost);
+        touchDragState.ghostEl = ghost;
+      }
+
+      e.preventDefault();
+
+      if (touchDragState.ghostEl) {
+        touchDragState.ghostEl.style.left = `${touch.clientX}px`;
+        touchDragState.ghostEl.style.top = `${touch.clientY - 18}px`;
+      }
+
+      const targetEl = document.elementFromPoint(touch.clientX, touch.clientY);
+      const cellEl = targetEl ? targetEl.closest('.rank-cell') : null;
+      const newOverIdx = cellEl ? Number(cellEl.getAttribute('data-rank-idx')) : null;
+
+      if (newOverIdx !== touchDragState.overIdx) {
+        document.querySelectorAll('.rank-cell').forEach(el => {
+          el.classList.remove('scale-105', 'ring-2', 'ring-amber-400', 'rounded', 'bg-amber-50');
+        });
+        touchDragState.overIdx = newOverIdx;
+        if (newOverIdx !== null && newOverIdx !== touchDragState.fromIdx && cellEl) {
+          cellEl.classList.add('scale-105', 'ring-2', 'ring-amber-400', 'rounded', 'bg-amber-50');
+        }
+      }
+    }
+
+    function handleRankTouchEnd(e) {
+      if (touchDragState.ghostEl) {
+        touchDragState.ghostEl.remove();
+        touchDragState.ghostEl = null;
+      }
+      document.querySelectorAll('.rank-cell').forEach(el => {
+        el.classList.remove('scale-105', 'ring-2', 'ring-amber-400', 'rounded', 'bg-amber-50');
+      });
+
+      const { fromIdx, overIdx, isDragging } = touchDragState;
+      touchDragState.fromIdx = null;
+      touchDragState.isDragging = false;
+      state.draggedRankIdx = null;
+      state.dragOverRankIdx = null;
+
+      if (isDragging && fromIdx !== null && overIdx !== null && fromIdx !== overIdx) {
+        moveRankToIndex(fromIdx, overIdx);
+      }
+    }
+
+    function selectRankRow(idx) {
+      state.selectedRankIdx = state.selectedRankIdx === idx ? null : idx;
+      renderScreen();
+    }
+
+    function moveRank(dir) {
+      const idx = state.selectedRankIdx;
+      if (idx === null) {
+        showToast('이동할 회원을 먼저 선택해 주세요.');
+        return;
+      }
+      const target = idx + dir;
+      if (target < 0 || target >= state.members.length) return;
+
+      ensureRankBackup();
+      const temp = state.members[idx];
+      state.members[idx] = state.members[target];
+      state.members[target] = temp;
+      state.members.forEach((m, i) => { m.rank = i + 1; });
+      state.selectedRankIdx = target;
+      renderScreen();
+    }
+
+    function updateGroupRange(gi, key, val) {
+      state.groups[gi][key] = Number(val);
+      saveStateLocally();
+    }
+
+    function saveRanks() {
+      state.rankBackup = state.members.map(m => ({ ...m }));
+      generateAllRounds();
+      syncToCloud(true);
+      showToast('변경된 순위가 저장되었습니다.');
+    }
+
+    // [화면 4] 결석 체크 (3열 × 11행 한눈에 보기 + 날짜별 결석예정 자동 연동 + 체크된 결석자 제외 전원 배정)
+    function renderAttendanceScreen() {
+      ensureCurrentMonthAbsentPlan();
+      const mwfDates = getMWFDatesForYYMM(state.absentPlanMonth);
+      const selectedDate = state.selectedAttendanceDate;
+      const dayPlan = state.absentPlanData[selectedDate] || { duty: ['', ''], absents: [] };
+      const dutyList = (dayPlan.duty || []).filter(d => d && d.trim() !== '');
+      const plannedCount = (dayPlan.absents || []).filter(a => a && a.trim() !== '').length;
+
+      const cols = [
+        state.members.slice(0, 11),
+        state.members.slice(11, 22),
+        state.members.slice(22, 33)
+      ];
+      const offsets = [0, 11, 22];
+
+      const active = getActiveMembers();
+      const present = getPresentMembers();
+      const absent = getAbsentMembers();
+      const absentNames = absent.map(m => formatNameWithAlias(m)).join(', ');
+
+      const renderCell = (m, idx) => {
+        const hasName = m.name.trim() !== '';
+        const isAbsent = hasName && !m.present;
+        const displayLabel = hasName ? formatNameWithAlias(m) : '';
+        return `
+          <div onclick="${hasName ? `toggleAbsent(${idx})` : ''}" class="flex items-center gap-0.5 mb-1 select-none ${hasName ? 'cursor-pointer active:scale-95 transition-transform' : 'opacity-35'}">
+            <span class="w-4 h-6 rounded border ${isAbsent ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-500 bg-slate-50 text-slate-800'} flex items-center justify-center text-[9px] font-black shrink-0">${m.rank}</span>
+            <div class="flex-1 min-w-0 h-6 px-1 border rounded flex items-center justify-between text-[10.5px] leading-none ${isAbsent ? 'border-rose-500 bg-rose-50 text-rose-900 font-black' : 'border-slate-300 bg-white text-slate-800 font-semibold'}">
+              <span class="truncate ${isAbsent ? 'line-through decoration-rose-400' : ''}">${displayLabel}</span>
+              <span class="w-3.5 h-3.5 rounded-[3px] border ${isAbsent ? 'border-rose-600 bg-rose-500 text-white' : 'border-slate-300 bg-white'} flex items-center justify-center text-[9px] font-black ml-0.5 shrink-0">
+                ${isAbsent ? '✓' : ''}
+              </span>
+            </div>
+          </div>
+        `;
+      };
+
+      return `
+        <div class="p-2.5 flex-1 flex flex-col justify-start gap-2 bg-white">
+          <!-- 날짜별 결석예정 자동 연동 바 -->
+          <div class="flex items-center justify-between gap-1.5 bg-emerald-50/90 border border-emerald-200 rounded-xl px-2.5 py-1.5">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10.5px] font-black text-emerald-800">📅 기준일</span>
+              <select onchange="onChangeAttendanceDate(this.value)" class="h-6 px-1.5 rounded border border-emerald-400 bg-white text-[11px] font-black text-slate-900 focus:outline-none">
+                ${mwfDates.map(d => `<option value="${d.iso}" ${d.iso === selectedDate ? 'selected' : ''}>${state.absentPlanMonth.slice(2)}월 ${d.headerText}</option>`).join('')}
+              </select>
+              <span class="text-[10px] font-bold text-emerald-700">예정 ${plannedCount}명</span>
+            </div>
+            <div class="flex items-center gap-1">
+              ${dutyList.length > 0 ? `<span class="px-1.5 py-0.5 rounded bg-yellow-300 text-slate-900 text-[9.5px] font-black">당번: ${dutyList.join('·')}</span>` : ''}
+              <button onclick="applyAbsentPlanForDate('${selectedDate}', false); renderScreen();" class="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black active:scale-95 transition">
+                ↻ 재반영
+              </button>
+            </div>
+          </div>
+
+          <!-- 1~33번 3열 × 11행 한눈에 보기 그리드 -->
+          <div class="grid grid-cols-3 gap-1">
+            ${cols.map((col, cIdx) => `
+              <div>${col.map((m, i) => renderCell(m, offsets[cIdx] + i)).join('')}</div>
+            `).join('')}
+          </div>
+
+          <!-- 명단 바로 아래 밀착 배치된 결석 요약 및 확정 버튼 -->
+          <div class="pt-2 border-t border-slate-200 space-y-2 bg-slate-50/80 p-2 rounded-xl">
+            <div class="grid grid-cols-3 gap-1.5 text-xs">
+              <div class="flex items-center gap-1">
+                <span class="px-1.5 py-1 border border-slate-600 rounded font-bold bg-white text-[11px]">총원</span>
+                <span class="flex-1 py-1 border border-slate-300 rounded text-center font-black bg-white">${active.length}</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <span class="px-1.5 py-1 border border-blue-700 text-blue-900 rounded font-bold bg-blue-50 text-[11px]">출석</span>
+                <span class="flex-1 py-1 border border-blue-300 rounded text-center font-black text-blue-700 bg-white">${present.length}</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <span class="px-1.5 py-1 border border-rose-600 text-rose-800 rounded font-bold bg-rose-50 text-[11px]">결석</span>
+                <span class="flex-1 py-1 border border-rose-300 rounded text-center font-black text-rose-600 bg-white">${absent.length}</span>
+              </div>
+            </div>
+
+            <!-- 결석자 명단 박스 -->
+            <div class="flex items-stretch gap-1.5">
+              <div class="w-11 border border-rose-600 rounded flex items-center justify-center text-[11px] font-black text-rose-800 bg-rose-50 shrink-0">
+                결석
+              </div>
+              <div class="flex-1 min-h-[44px] border border-slate-400 rounded p-1.5 text-[10.5px] text-slate-800 bg-white leading-relaxed">
+                ${absentNames || '체크된 결석 회원이 없습니다. (등록 회원 전원 출석)'}
+              </div>
+            </div>
+
+            <!-- 초기화 / 저장 버튼 -->
+            <div class="flex justify-end items-center gap-2">
+              <button onclick="resetAbsences()" class="px-3 py-1.5 rounded-full bg-slate-600 hover:bg-slate-700 text-white text-xs font-black shadow-md active:scale-95 transition">
+                ↻ 결석 초기화 (전원출석)
+              </button>
+              <button onclick="saveAbsences()" class="px-4 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-md active:scale-95 transition">
+                💾 결석 제외 &amp; 배정
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function onChangeAttendanceDate(dateIso) {
+      applyAbsentPlanForDate(dateIso, false);
+      renderScreen();
+    }
+
+    function toggleAbsent(idx) {
+      state.members[idx].present = !state.members[idx].present;
+      generateAllRounds();
+      saveStateLocally();
+      renderScreen();
+    }
+
+    function resetAbsences() {
+      state.members.forEach(m => {
+        if (m.name && m.name.trim() !== '') {
+          m.present = true;
+        }
+      });
+      generateAllRounds();
+      syncToCloud(false);
+      renderScreen();
+      showToast('결석 체크가 초기화되어 등록 회원 전원이 출석 처리되었습니다.');
+    }
+
+    function saveAbsences() {
+      generateAllRounds();
+      syncToCloud(true);
+      const presentCnt = getPresentMembers().length;
+      const absentCnt = getAbsentMembers().length;
+      showToast(`결석 ${absentCnt}명 제외, 출석 ${presentCnt}명으로 배정되었습니다.`);
+    }
+
+    // [화면 5] 라운드별 게임 배정 (파란색 탁구대 T1~Tn 그래픽 + 복식/단식 전환 + 탁구대 개수 가변 + 이름(약칭) 표기)
+    function renderPlayerBox(member, heightClass = 'h-8') {
+      if (!member || !member.name) {
+        return `<div class="${heightClass} border border-dashed border-slate-300 rounded-lg flex items-center justify-center text-[11px] font-bold text-slate-300 bg-slate-50/50">-</div>`;
+      }
+      const displayName = formatNameWithAlias(member);
+      return `
+        <div class="${heightClass} border border-slate-400 rounded-lg px-1.5 flex items-center justify-center gap-1 text-xs font-extrabold text-slate-900 bg-white shadow-xs">
+          <span class="truncate">${displayName}</span>
+          <span class="px-1 py-0.2 rounded text-[9px] font-black border ${getGradeBadgeColor(member.grade)} shrink-0">${member.grade}</span>
+        </div>
+      `;
+    }
+
+    function renderTableGraphic(tableIdx, isDoubles = true) {
+      const hClass = isDoubles ? 'h-[72px]' : 'h-[54px]';
+      return `
+        <div class="${hClass} tt-table-surface border-2 border-slate-900 rounded-[4px] relative shadow-inner flex items-center justify-center overflow-hidden">
+          <div class="absolute inset-[3px] border border-white/95 pointer-events-none"></div>
+          <div class="absolute left-[3px] right-[3px] top-1/2 -translate-y-1/2 h-[1px] bg-white/80 pointer-events-none"></div>
+          <div class="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[3px] bg-slate-900/90 flex flex-col justify-between items-center z-10">
+            <span class="w-2 h-1.5 bg-slate-950 rounded-xs -mt-0.5"></span>
+            <span class="w-[1.5px] flex-1 bg-white/90"></span>
+            <span class="w-2 h-1.5 bg-slate-950 rounded-xs -mb-0.5"></span>
+          </div>
+          <span class="absolute top-1 left-1.5 px-1 rounded bg-slate-950/65 text-[9.5px] font-black text-white tracking-tight z-10">T${tableIdx + 1}</span>
+        </div>
+      `;
+    }
+
+    function renderMatchScreen() {
+      const roundObj = state.rounds[state.selectedRound - 1] || {
+        round: state.selectedRound,
+        mode: state.matchMode,
+        courts: Array.from({ length: state.tableCount }, () => []),
+        sitOut: []
+      };
+      const isDoubles = state.matchMode === 'doubles';
+      const active = getActiveMembers();
+      const present = getPresentMembers();
+      const absentCount = active.length - present.length;
+      const sitOutNames = roundObj.sitOut.map(m => formatNameWithAlias(m)).join(', ');
+
+      const perTable = isDoubles ? 4 : 2;
+      const activeTables = getEffectiveTableCount(present.length, state.tableCount, state.matchMode);
+      const neededForFull = state.tableCount * perTable;
+
+      return `
+        <div class="p-3 flex-1 flex flex-col justify-between bg-white">
+          <!-- 상단 컨트롤 바 -->
+          <div class="flex items-center justify-between gap-1.5 mb-2">
+            <div class="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+              <button onclick="setMatchMode('doubles')" class="px-2 py-1 rounded-lg text-[10.5px] font-black transition ${isDoubles ? 'bg-blue-700 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
+                복식 2:2
+              </button>
+              <button onclick="setMatchMode('singles')" class="px-2 py-1 rounded-lg text-[10.5px] font-black transition ${!isDoubles ? 'bg-orange-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
+                단식 1:1
+              </button>
+            </div>
+
+            <div class="w-10 h-10 rounded-full bg-orange-500 text-white font-black text-lg flex items-center justify-center shadow-md shrink-0">
+              ${state.selectedRound}
+            </div>
+
+            <div class="flex items-center gap-1">
+              <select onchange="setTableCount(this.value)" title="탁구대 개수" class="h-7 px-1.5 rounded-lg border border-slate-300 bg-slate-50 text-[10.5px] font-black text-slate-800 focus:outline-none">
+                ${[2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}" ${state.tableCount === n ? 'selected' : ''}>${n}대</option>`).join('')}
+              </select>
+              <button onclick="reshuffleMatches()" class="h-7 px-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-[10.5px] font-bold shadow active:scale-95 transition flex items-center gap-0.5" title="대진 다시 섞기">
+                🔀 재배정
+              </button>
+            </div>
+          </div>
+
+          ${activeTables < state.tableCount ? `
+            <div class="mb-2 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[10.5px] font-bold text-amber-800 flex items-center justify-between">
+              <span>※ 현재 출석 <b>${present.length}명</b> → 가동 <b>${activeTables}/${state.tableCount}탁구대</b></span>
+              <span class="text-[10px] text-amber-700">(${state.tableCount}대 풀가동: ${neededForFull}명)</span>
+            </div>
+          ` : ''}
+
+          <!-- T1 ~ Tn 탁구대 매칭 리스트 -->
+          <div class="space-y-2.5 my-auto overflow-y-auto max-h-[430px] pr-0.5">
+            ${Array.from({ length: state.tableCount }, (_, tIdx) => {
+              const players = roundObj.courts[tIdx] || [];
+              if (isDoubles) {
+                return `
+                  <div class="grid grid-cols-[1fr_1.35fr_1fr] items-center gap-2">
+                    <div class="space-y-1">
+                      ${renderPlayerBox(players[0], 'h-8')}
+                      ${renderPlayerBox(players[1], 'h-8')}
+                    </div>
+                    ${renderTableGraphic(tIdx, true)}
+                    <div class="space-y-1">
+                      ${renderPlayerBox(players[2], 'h-8')}
+                      ${renderPlayerBox(players[3], 'h-8')}
+                    </div>
+                  </div>
+                `;
+              } else {
+                return `
+                  <div class="grid grid-cols-[1fr_1.35fr_1fr] items-center gap-2">
+                    <div>${renderPlayerBox(players[0], 'h-11')}</div>
+                    ${renderTableGraphic(tIdx, false)}
+                    <div>${renderPlayerBox(players[1], 'h-11')}</div>
+                  </div>
+                `;
+              }
+            }).join('')}
+          </div>
+
+          <!-- 하단 대기/심판 & 라운드 선택 버튼 & 인원 요약 -->
+          <div class="mt-3 space-y-2">
+            <div class="flex items-stretch gap-2">
+              <div class="w-16 border border-slate-600 rounded-lg py-1.5 flex flex-col items-center justify-center text-[11px] font-black text-slate-800 leading-tight bg-slate-50 shrink-0">
+                <span>대기</span>
+                <span>심판</span>
+              </div>
+              <div class="flex-1 border border-slate-400 rounded-lg px-2.5 py-1.5 flex items-center text-[11px] font-bold text-slate-900 leading-snug">
+                ${sitOutNames || '없음'}
+              </div>
+            </div>
+
+            <!-- 1~6 라운드 탭 -->
+            <div class="flex items-center justify-between px-2 py-1">
+              ${[1, 2, 3, 4, 5, 6].map(r => `
+                <button onclick="selectRound(${r})" class="w-8 h-8 rounded-full font-black text-xs transition ${state.selectedRound === r ? 'bg-orange-600 text-white scale-110 shadow-md ring-2 ring-orange-300' : 'bg-orange-400/85 text-white hover:bg-orange-500'}">
+                  ${r}
+                </button>
+              `).join('')}
+            </div>
+
+            <!-- 총원 / 출석 / 결석 -->
+            <div class="grid grid-cols-3 gap-2 text-xs">
+              <div class="flex items-center gap-1">
+                <span class="px-2 py-1 border border-slate-600 rounded font-bold bg-slate-50">총원</span>
+                <span class="flex-1 py-1 border border-slate-300 rounded text-center font-black">${active.length}</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <span class="px-2 py-1 border border-blue-700 text-blue-900 rounded font-bold bg-blue-50">출석</span>
+                <span class="flex-1 py-1 border border-blue-300 rounded text-center font-black text-blue-700">${present.length}</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <span class="px-2 py-1 border border-rose-600 text-rose-800 rounded font-bold bg-rose-50">결석</span>
+                <span class="flex-1 py-1 border border-rose-300 rounded text-center font-black text-rose-600">${absentCount}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function selectRound(r) {
+      state.selectedRound = r;
+      renderScreen();
+    }
+
+    function reshuffleMatches() {
+      generateAllRounds(true);
+      syncToCloud(false);
+      renderScreen();
+      showToast('대진표가 새롭게 재배정되었습니다.');
+    }
+
+    // [화면 6] 1~6라운드 전체 배정표 (전체배정)
+    function renderScheduleScreen() {
+      const isDoubles = state.matchMode === 'doubles';
+      return `
+        <div class="p-3 flex-1 bg-slate-100 space-y-2.5 overflow-y-auto">
+          <div class="bg-white rounded-xl border border-slate-200 px-3 py-2 flex items-center justify-between text-xs">
+            <span class="font-black text-slate-800">
+              ${isDoubles ? '복식(2 vs 2)' : '단식(1 vs 1)'} · ${state.tableCount}탁구대 운영
+            </span>
+            <div class="inline-flex rounded-lg bg-slate-100 p-0.5">
+              <button onclick="setMatchMode('doubles')" class="px-2 py-0.5 rounded text-[10px] font-black ${isDoubles ? 'bg-blue-700 text-white' : 'text-slate-600'}">복식</button>
+              <button onclick="setMatchMode('singles')" class="px-2 py-0.5 rounded text-[10px] font-black ${!isDoubles ? 'bg-orange-600 text-white' : 'text-slate-600'}">단식</button>
+            </div>
+          </div>
+
+          ${state.rounds.map(rObj => {
+            const sitNames = rObj.sitOut.length > 0 ? rObj.sitOut.map(m => formatNameWithAlias(m)) : ['-'];
+            return `
+              <div class="bg-white rounded-2xl border border-slate-300 shadow-xs p-2.5 grid grid-cols-[34px_1fr_72px] items-center gap-2">
+                <div class="flex justify-center">
+                  <span class="w-8 h-8 rounded-full bg-orange-500 text-white font-black text-sm flex items-center justify-center shadow-xs">
+                    ${rObj.round}
+                  </span>
+                </div>
+
+                <div class="space-y-1.5 border-x border-slate-200 px-2">
+                  ${Array.from({ length: state.tableCount }, (_, tIdx) => {
+                    const p = rObj.courts[tIdx] || [];
+                    let leftTeam = '-';
+                    let rightTeam = '-';
+                    if (isDoubles && p.length === 4) {
+                      leftTeam = `${formatNameWithAlias(p[0])}·${formatNameWithAlias(p[1])}`;
+                      rightTeam = `${formatNameWithAlias(p[2])}·${formatNameWithAlias(p[3])}`;
+                    } else if (!isDoubles && p.length === 2) {
+                      leftTeam = formatNameWithAlias(p[0]);
+                      rightTeam = formatNameWithAlias(p[1]);
+                    }
+                    return `
+                      <div class="grid grid-cols-[1fr_28px_1fr] items-center gap-1 text-[10.5px] font-extrabold text-slate-900">
+                        <span class="text-right truncate">${leftTeam}</span>
+                        <span class="w-7 h-4 bg-blue-700 border border-slate-900 rounded-[2px] inline-flex items-center justify-center mx-auto relative">
+                          <span class="w-full h-[0.5px] bg-white/75 absolute top-1/2 -translate-y-1/2"></span>
+                          <span class="w-[1.5px] h-full bg-white z-10"></span>
+                        </span>
+                        <span class="text-left truncate">${rightTeam}</span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+
+                <div class="flex flex-col items-center justify-center text-center bg-slate-50 rounded-xl py-1.5 px-1 h-full">
+                  <span class="text-[9px] font-bold text-slate-400 mb-0.5">대기/심판</span>
+                  <div class="text-[10.5px] font-black text-slate-900 leading-snug">
+                    ${sitNames.map(n => `<div class="truncate max-w-[66px]">${n}</div>`).join('')}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 5. 공유(카카오톡 공유용 JPG 이미지 생성 및 저장) 기능
+    // =========================================================================
+    function drawRoundedRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function drawTableCanvasGraphic(ctx, cx, cy, cw, ch, label) {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      drawRoundedRect(ctx, cx, cy, cw, ch, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(cx + 3, cy + 3, cw - 6, ch - 6);
+
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(cx + 3, cy + ch / 2);
+      ctx.lineTo(cx + cw - 3, cy + ch / 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + cw / 2, cy - 2);
+      ctx.lineTo(cx + cw / 2, cy + ch + 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + cw / 2, cy);
+      ctx.lineTo(cx + cw / 2, cy + ch);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      drawRoundedRect(ctx, cx + 5, cy + 5, 22, 13, 3);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 9.5px "Noto Sans KR", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, cx + 16, cy + 14.5);
+    }
+
+    function createMatchShareCanvas() {
+      const canvas = document.createElement('canvas');
+      const dpr = 2;
+      const width = 440;
+      const isSingleRound = state.screen === 'match';
+      const isDoubles = state.matchMode === 'doubles';
+      const tCount = state.tableCount;
+
+      const singleCardH = isDoubles ? 98 : 74;
+      const height = isSingleRound
+        ? Math.max(540, 195 + tCount * (singleCardH + 10))
+        : Math.max(820, 160 + 6 * (46 + tCount * 24));
+
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(0, 0, width, height);
+
+      const grad = ctx.createLinearGradient(0, 0, width, 96);
+      grad.addColorStop(0, '#0a192f');
+      grad.addColorStop(1, '#1d4ed8');
+      ctx.fillStyle = grad;
+      drawRoundedRect(ctx, 14, 14, width - 28, 86, 20);
+      ctx.fill();
+
+      const modeText = isDoubles ? '복식(2:2)' : '단식(1:1)';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 21px "Noto Sans KR", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`우일신 탁구클럽 ${modeText} 배정표`, 32, 51);
+
+      ctx.fillStyle = '#bfdbfe';
+      ctx.font = '700 12.5px "Noto Sans KR", sans-serif';
+      const subTitle = isSingleRound
+        ? `${getFormattedDate()} · 제 ${state.selectedRound} 라운드 (${tCount}탁구대 · 출석 ${getPresentMembers().length}명)`
+        : `${getFormattedDate()} · 1~6라운드 전체표 (${tCount}탁구대 · 출석 ${getPresentMembers().length}명)`;
+      ctx.fillText(subTitle, 32, 77);
+
+      if (isSingleRound) {
+        const roundObj = state.rounds[state.selectedRound - 1] || { round: state.selectedRound, courts: [], sitOut: [] };
+        let y = 116;
+
+        for (let t = 0; t < tCount; t++) {
+          const p = roundObj.courts[t] || [];
+
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1.5;
+          drawRoundedRect(ctx, 18, y, width - 36, singleCardH, 14);
+          ctx.fill();
+          ctx.stroke();
+
+          if (isDoubles) {
+            const p1 = p[0] ? formatNameWithAlias(p[0]) : '-';
+            const p2 = p[1] ? formatNameWithAlias(p[1]) : '-';
+            const p3 = p[2] ? formatNameWithAlias(p[2]) : '-';
+            const p4 = p[3] ? formatNameWithAlias(p[3]) : '-';
+
+            ctx.fillStyle = '#0f172a';
+            ctx.font = '800 13.5px "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(p1, 86, y + 38);
+            ctx.fillText(p2, 86, y + 72);
+
+            drawTableCanvasGraphic(ctx, 152, y + 15, 136, 68, `T${t + 1}`);
+
+            ctx.fillStyle = '#0f172a';
+            ctx.textAlign = 'center';
+            ctx.fillText(p3, 354, y + 38);
+            ctx.fillText(p4, 354, y + 72);
+          } else {
+            const p1 = p[0] ? formatNameWithAlias(p[0]) : '-';
+            const p2 = p[1] ? formatNameWithAlias(p[1]) : '-';
+
+            ctx.fillStyle = '#0f172a';
+            ctx.font = '800 14.5px "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(p1, 86, y + 42);
+
+            drawTableCanvasGraphic(ctx, 152, y + 11, 136, 52, `T${t + 1}`);
+
+            ctx.fillStyle = '#0f172a';
+            ctx.textAlign = 'center';
+            ctx.fillText(p2, 354, y + 42);
+          }
+
+          y += singleCardH + 10;
+        }
+
+        ctx.fillStyle = '#fff7ed';
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 1.5;
+        drawRoundedRect(ctx, 18, y + 2, width - 36, 52, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#c2410c';
+        ctx.font = '900 12.5px "Noto Sans KR", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('대기 / 심판', 34, y + 33);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '800 13px "Noto Sans KR", sans-serif';
+        const sitNames = roundObj.sitOut.map(m => formatNameWithAlias(m)).join(', ') || '없음';
+        ctx.fillText(sitNames, 118, y + 33);
+      } else {
+        let y = 112;
+        const rowH = Math.max(108, 28 + tCount * 24);
+        state.rounds.forEach(rObj => {
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1.3;
+          drawRoundedRect(ctx, 16, y, width - 32, rowH, 14);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#ea580c';
+          ctx.beginPath();
+          ctx.arc(42, y + rowH / 2, 17, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '900 15px "Noto Sans KR", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(String(rObj.round), 42, y + rowH / 2 + 5);
+
+          for (let t = 0; t < tCount; t++) {
+            const p = rObj.courts[t] || [];
+            const lineY = y + 25 + t * 24;
+            let leftTeam = '대기';
+            let rightTeam = '대기';
+            if (isDoubles && p.length === 4) {
+              leftTeam = `${formatNameWithAlias(p[0])}·${formatNameWithAlias(p[1])}`;
+              rightTeam = `${formatNameWithAlias(p[2])}·${formatNameWithAlias(p[3])}`;
+            } else if (!isDoubles && p.length === 2) {
+              leftTeam = formatNameWithAlias(p[0]);
+              rightTeam = formatNameWithAlias(p[1]);
+            }
+
+            ctx.fillStyle = '#0f172a';
+            ctx.font = '800 11.5px "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'right';
+            ctx.fillText(leftTeam, 182, lineY);
+
+            ctx.fillStyle = '#1d4ed8';
+            drawRoundedRect(ctx, 190, lineY - 11, 28, 14, 2);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+            ctx.lineWidth = 0.8;
+            ctx.beginPath();
+            ctx.moveTo(190, lineY - 4);
+            ctx.lineTo(218, lineY - 4);
+            ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(204, lineY - 11);
+            ctx.lineTo(204, lineY + 3);
+            ctx.stroke();
+
+            ctx.fillStyle = '#0f172a';
+            ctx.textAlign = 'left';
+            ctx.fillText(rightTeam, 226, lineY);
+          }
+
+          ctx.fillStyle = '#f1f5f9';
+          drawRoundedRect(ctx, 336, y + 10, 78, rowH - 20, 10);
+          ctx.fill();
+
+          ctx.fillStyle = '#64748b';
+          ctx.font = '800 10px "Noto Sans KR", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('대기/심판', 375, y + 28);
+
+          ctx.fillStyle = '#0f172a';
+          ctx.font = '900 12px "Noto Sans KR", sans-serif';
+          const sitList = rObj.sitOut.length > 0 ? rObj.sitOut.map(m => formatNameWithAlias(m)) : ['-'];
+          sitList.slice(0, 4).forEach((name, idx) => {
+            ctx.fillText(name, 375, y + 48 + idx * 17);
+          });
+
+          y += rowH + 8;
+        });
+      }
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 10.5px "Noto Sans KR", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('우일신 탁구클럽 · Copyright JIMAROMA', width / 2, height - 10);
+
+      return canvas;
+    }
+
+    async function shareMatchImage() {
+      try {
+        const canvas = createMatchShareCanvas();
+        const fileName = state.screen === 'match'
+          ? `wooilsin_tt_${state.selectedRound}R.jpg`
+          : `wooilsin_tt_all.jpg`;
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.94));
+
+        if (blob && navigator.canShare) {
+          const file = new File([blob], fileName, { type: 'image/jpeg' });
+          if (navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({
+                files: [file],
+                title: '우일신 탁구클럽 경기 배정표'
+              });
+              showToast('배정표 이미지를 공유했습니다.');
+              return;
+            } catch (shareErr) {
+              if (shareErr && shareErr.name === 'AbortError') return;
+            }
+          }
+        }
+
+        openShareImageModal(dataUrl, fileName);
+      } catch (err) {
+        showToast('이미지 생성 중 오류가 발생했습니다.');
+      }
+    }
+
+    function openShareImageModal(dataUrl, fileName) {
+      const existing = document.getElementById('share-img-modal');
+      if (existing) existing.remove();
+
+      const modal = document.createElement('div');
+      modal.id = 'share-img-modal';
+      modal.className = 'fixed inset-0 bg-slate-900/75 backdrop-blur-xs z-50 flex items-center justify-center p-4';
+      modal.innerHTML = `
+        <div class="bg-white rounded-3xl w-full max-w-[390px] p-4 shadow-2xl flex flex-col max-h-[90vh]">
+          <div class="flex items-center justify-between mb-2.5">
+            <div>
+              <h3 class="text-sm font-black text-slate-900">배정표 이미지 전송 · 저장</h3>
+              <p class="text-[11px] font-bold text-blue-700 mt-0.5">아래 이미지를 길게 누르면 카톡 공유·저장이 가능합니다</p>
+            </div>
+            <button onclick="document.getElementById('share-img-modal').remove()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">✕</button>
+          </div>
+
+          <div class="flex-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-1.5 flex justify-center">
+            <img src="${dataUrl}" alt="우일신 탁구클럽 배정표" class="w-full h-auto rounded-xl shadow-xs select-auto" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 mt-3">
+            <a href="${dataUrl}" download="${fileName}" class="py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-black text-center shadow-md active:scale-95 transition">
+              📥 이미지 저장
+            </a>
+            <button onclick="copyScheduleTextFallback()" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black active:scale-95 transition">
+              📋 텍스트 복사
+            </button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    }
+
+    function copyScheduleTextFallback() {
+      const isDoubles = state.matchMode === 'doubles';
+      const lines = [`[우일신 탁구클럽 ${isDoubles ? '복식' : '단식'} 배정표 - ${getFormattedDate()}]`];
+      const targetRounds = state.screen === 'match'
+        ? [state.rounds[state.selectedRound - 1]].filter(Boolean)
+        : state.rounds;
+
+      targetRounds.forEach(rObj => {
+        const sit = rObj.sitOut.map(m => formatNameWithAlias(m)).join(', ') || '없음';
+        lines.push(`\n▶ ${rObj.round}라운드 (대기/심판: ${sit})`);
+        rObj.courts.forEach((p, idx) => {
+          if (isDoubles && p && p.length === 4) {
+            lines.push(`  T${idx + 1}: ${formatNameWithAlias(p[0])}·${formatNameWithAlias(p[1])} vs ${formatNameWithAlias(p[2])}·${formatNameWithAlias(p[3])}`);
+          } else if (!isDoubles && p && p.length === 2) {
+            lines.push(`  T${idx + 1}: ${formatNameWithAlias(p[0])} vs ${formatNameWithAlias(p[1])}`);
+          }
+        });
+      });
+
+      const text = lines.join('\n');
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('대진표 텍스트가 클립보드에 복사되었습니다.');
+    }
+
+    // =========================================================================
+    // 6. 메인 렌더러 & 초기화
+    // =========================================================================
+    function renderScreen() {
+      const app = document.getElementById('app');
+      if (!app) return;
+
+      const shareBtn = `
+        <button onclick="shareMatchImage()" class="w-8 h-8 rounded-full bg-white text-blue-700 hover:bg-blue-50 flex items-center justify-center shadow active:scale-95 transition" title="배정표 이미지 공유">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <circle cx="18" cy="5" r="3"></circle>
+            <circle cx="6" cy="12" r="3"></circle>
+            <circle cx="18" cy="19" r="3"></circle>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+          </svg>
+        </button>
+      `;
+
+      switch (state.screen) {
+        case 'home':
+          app.innerHTML = renderHomeScreen();
+          break;
+        case 'members':
+          app.innerHTML = renderSubHeader('회원 등록') + renderMembersScreen() + renderBottomNav();
+          break;
+        case 'ranks':
+          app.innerHTML = renderSubHeader('순위 조정') + renderRanksScreen() + renderBottomNav();
+          break;
+        case 'schedule_absent':
+          app.innerHTML = renderSubHeader('결석 예정', '', true) + renderAbsentPlanScreen() + renderBottomNav();
+          break;
+        case 'attendance':
+          app.innerHTML = renderSubHeader('결석 체크', '', true) + renderAttendanceScreen() + renderBottomNav();
+          break;
+        case 'match':
+          app.innerHTML = renderSubHeader('게임 배정', shareBtn) + renderMatchScreen() + renderBottomNav();
+          break;
+        case 'schedule':
+          app.innerHTML = renderSubHeader('전체 배정', shareBtn, true) + renderScheduleScreen() + renderBottomNav();
+          break;
+        default:
+          app.innerHTML = renderHomeScreen();
+      }
+    }
+
+    async function initApp() {
+      loadStateLocally();
+      applyIncomingUrlParams();
+      applyAbsentPlanForDate(state.selectedAttendanceDate, true);
+      navigateTo('home');
+      if (getConfiguredSheetUrl()) {
+        await syncFromCloud(false);
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initApp);
+    } else {
+      initApp();
+    }
+  </script>
+</body>
+</html>
