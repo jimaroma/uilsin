@@ -179,33 +179,41 @@
 
     // 사진 속 실제 우일신 탁구클럽 회원 1~26번 본명 및 정확한 약칭
     const INITIAL_MEMBERS = [
-      { id: 1, name: '이석제', alias: '제', grade: '3부', present: true },
-      { id: 2, name: '이정훈', alias: '훈', grade: '3부', present: true },
-      { id: 3, name: '조성덕', alias: '조', grade: '3부', present: true },
-      { id: 4, name: '이기술', alias: '술', grade: '3부', present: true },
-      { id: 5, name: '임윤호', alias: '임', grade: '4부', present: true },
-      { id: 6, name: '이범응', alias: '범', grade: '4부', present: true },
-      { id: 7, name: '이기소', alias: '소', grade: '4부', present: true },
-      { id: 8, name: '우석종', alias: '종', grade: '4부', present: true },
-      { id: 9, name: '김영식', alias: '식', grade: '5부', present: true },
-      { id: 10, name: '조남호', alias: '남', grade: '5부', present: true },
-      { id: 11, name: '고덕남', alias: '고', grade: '5부', present: true },
-      { id: 12, name: '송영기', alias: '송', grade: '5부', present: true },
-      { id: 13, name: '공성학', alias: '공', grade: '5부', present: true },
-      { id: 14, name: '김상우', alias: '상', grade: '5부', present: true },
-      { id: 15, name: '김명수', alias: '명', grade: '6부', present: true },
-      { id: 16, name: '김용균', alias: '용', grade: '6부', present: true },
-      { id: 17, name: '노동철', alias: '철', grade: '6부', present: true },
-      { id: 18, name: '황인택', alias: '택', grade: '6부', present: true },
-      { id: 19, name: '박병춘', alias: '박', grade: '6부', present: true },
-      { id: 20, name: '노희정', alias: '노', grade: '6부', present: true },
-      { id: 21, name: '여성원', alias: '여', grade: '6부', present: true },
-      { id: 22, name: '황병학', alias: '황', grade: '7부', present: true },
-      { id: 23, name: '김계옥', alias: '옥', grade: '7부', present: true },
-      { id: 24, name: '신승우', alias: '신', grade: '7부', present: true },
-      { id: 25, name: '허재영', alias: '허', grade: '7부', present: true },
-      { id: 26, name: '안경자', alias: '안', grade: '7부', present: true }
+      { id: 1, name: '이*제', alias: '제', grade: '3부', present: true },
+      { id: 2, name: '이*훈', alias: '훈', grade: '3부', present: true },
+      { id: 3, name: '조*덕', alias: '조', grade: '3부', present: true },
+      { id: 4, name: '이*술', alias: '술', grade: '3부', present: true },
+      { id: 5, name: '임*호', alias: '임', grade: '4부', present: true },
+      { id: 6, name: '이*응', alias: '범', grade: '4부', present: true },
+      { id: 7, name: '이*소', alias: '소', grade: '4부', present: true },
+      { id: 8, name: '우*종', alias: '종', grade: '4부', present: true },
+      { id: 9, name: '김*식', alias: '식', grade: '5부', present: true },
+      { id: 10, name: '조*호', alias: '남', grade: '5부', present: true },
+      { id: 11, name: '고*남', alias: '고', grade: '5부', present: true },
+      { id: 12, name: '송*기', alias: '송', grade: '5부', present: true },
+      { id: 13, name: '공*학', alias: '공', grade: '5부', present: true },
+      { id: 14, name: '김*우', alias: '상', grade: '5부', present: true },
+      { id: 15, name: '김*수', alias: '명', grade: '6부', present: true },
+      { id: 16, name: '김*균', alias: '용', grade: '6부', present: true },
+      { id: 17, name: '노*철', alias: '철', grade: '6부', present: true },
+      { id: 18, name: '황*택', alias: '택', grade: '6부', present: true },
+      { id: 19, name: '박*춘', alias: '박', grade: '6부', present: true },
+      { id: 20, name: '노*정', alias: '노', grade: '6부', present: true },
+      { id: 21, name: '여*원', alias: '여', grade: '6부', present: true },
+      { id: 22, name: '황*학', alias: '황', grade: '7부', present: true },
+      { id: 23, name: '김*옥', alias: '옥', grade: '7부', present: true },
+      { id: 24, name: '신*우', alias: '신', grade: '7부', present: true },
+      { id: 25, name: '허*영', alias: '허', grade: '7부', present: true },
+      { id: 26, name: '안*자', alias: '안', grade: '7부', present: true }
     ];
+
+    
+    function maskName(name) {
+      const s = String(name || '').trim();
+      if (!s || s.includes('*') || s.length <= 1) return s;
+      if (s.length === 2) return s[0] + '*';
+      return s[0] + '*'.repeat(s.length - 2) + s[s.length - 1];
+    }
 
     const CANONICAL_ALIAS_MAP = Object.fromEntries(
       INITIAL_MEMBERS.map(m => [m.name, m.alias])
@@ -751,8 +759,8 @@
         const fullAbsentList = activeMembers.filter(m => !m.present);
         const partialAbsentList = activeMembers.filter(m => m.present && Number(m.absentFromRound) >= 2);
         const absentItems = [
-          ...fullAbsentList.map(m => `${m.name}(${m.alias})`),
-          ...partialAbsentList.map(m => `${m.name}(${m.alias}·${m.absentFromRound}R~)`)
+          ...fullAbsentList.map(m => `${maskName(m.name)}(${m.alias})`),
+          ...partialAbsentList.map(m => `${maskName(m.name)}(${m.alias}·${m.absentFromRound}R~)`)
         ];
 
         const tableH = state.matchType === 'doubles' ? 124 : 90;
@@ -930,7 +938,7 @@
         const chipY = y + 34;
         if ((rObj.waiting || []).length > 0) {
           rObj.waiting.forEach(w => {
-            const label = `${w.name}(${w.alias})`;
+            const label = `${maskName(w.name)}(${w.alias})`;
             ctx.font = '900 12px "Noto Sans KR", sans-serif';
             const cw = ctx.measureText(label).width + 20;
             ctx.fillStyle = '#f1f5f9';
@@ -1062,8 +1070,8 @@
           ctx.font = '900 15px "Noto Sans KR", sans-serif';
           ctx.fillText(`T${t.tableNo}`, pad + 27, y + (rowH + 10) / 2);
 
-          const teamAText = (t.teamA || []).map(p => `${p.name}(${p.alias})`).join(' · ');
-          const teamBText = (t.teamB || []).map(p => `${p.name}(${p.alias})`).join(' · ');
+          const teamAText = (t.teamA || []).map(p => `${maskName(p.name)}(${p.alias})`).join(' · ');
+          const teamBText = (t.teamB || []).map(p => `${maskName(p.name)}(${p.alias})`).join(' · ');
 
           ctx.fillStyle = '#0f172a';
           ctx.font = '900 18px "Noto Sans KR", sans-serif';
@@ -1083,7 +1091,7 @@
           y += rowH + 8;
         });
 
-        const waitText = (rObj.waiting || []).map(w => `${w.name}(${w.alias})`).join(', ') || '없음';
+        const waitText = (rObj.waiting || []).map(w => `${maskName(w.name)}(${w.alias})`).join(', ') || '없음';
         ctx.fillStyle = '#e2e8f0';
         ctx.beginPath();
         ctx.roundRect(pad, y, width - pad * 2, 40, 10);
@@ -1461,8 +1469,8 @@
       const fullAbsentList = activeMembers.filter(m => !m.present);
       const partialAbsentList = activeMembers.filter(m => m.present && Number(m.absentFromRound) >= 2);
       const absentSummaryItems = [
-        ...fullAbsentList.map(m => `${m.name}(${m.alias})`),
-        ...partialAbsentList.map(m => `${m.name}(${m.alias}·${m.absentFromRound}R~)`)
+        ...fullAbsentList.map(m => `${maskName(m.name)}(${m.alias})`),
+        ...partialAbsentList.map(m => `${maskName(m.name)}(${m.alias}·${m.absentFromRound}R~)`)
       ];
 
       return `
@@ -1508,7 +1516,7 @@
                     <div class="col-span-5 flex flex-col gap-1.5">
                       ${t.teamA.map(p => `
                         <div class="bg-white/95 text-slate-900 rounded-xl px-2.5 py-1.5 flex items-center justify-between shadow-xs">
-                          <span class="text-xs font-black truncate">${escapeHtml(p.name)}<span class="text-orange-600">(${escapeHtml(p.alias)})</span></span>
+                          <span class="text-xs font-black truncate">${escapeHtml(maskName(p.name))}<span class="text-orange-600">(${escapeHtml(p.alias)})</span></span>
                           <span class="text-[10px] font-black text-blue-700 shrink-0">${escapeHtml(p.grade)}</span>
                         </div>
                       `).join('')}
@@ -1524,7 +1532,7 @@
                     <div class="col-span-5 flex flex-col gap-1.5">
                       ${t.teamB.map(p => `
                         <div class="bg-white/95 text-slate-900 rounded-xl px-2.5 py-1.5 flex items-center justify-between shadow-xs">
-                          <span class="text-xs font-black truncate">${escapeHtml(p.name)}<span class="text-orange-600">(${escapeHtml(p.alias)})</span></span>
+                          <span class="text-xs font-black truncate">${escapeHtml(maskName(p.name))}<span class="text-orange-600">(${escapeHtml(p.alias)})</span></span>
                           <span class="text-[10px] font-black text-blue-700 shrink-0">${escapeHtml(p.grade)}</span>
                         </div>
                       `).join('')}
@@ -1538,7 +1546,7 @@
                 <div class="text-xs font-black text-slate-700 mb-1.5">🪑 대기 / 심판 (${rObj.waiting.length}명)</div>
                 <div class="flex flex-wrap gap-1.5">
                   ${rObj.waiting.length > 0
-                    ? rObj.waiting.map(w => `<span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">${escapeHtml(w.name)}(${escapeHtml(w.alias)})</span>`).join('')
+                    ? rObj.waiting.map(w => `<span class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-800 text-xs font-black">${escapeHtml(maskName(w.name))}(${escapeHtml(w.alias)})</span>`).join('')
                     : '<span class="text-xs font-bold text-slate-400">대기 인원 없음</span>'}
                 </div>
               </div>
@@ -1589,15 +1597,15 @@
                 <div class="bg-white border border-slate-200 rounded-2xl p-3 shadow-xs">
                   <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-slate-100">
                     <span class="px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-xs font-black">${rObj.round}라운드</span>
-                    <span class="text-[11px] font-black text-slate-500">대기/심판: ${rObj.waiting.map(w => `${w.name}(${w.alias})`).join(', ') || '없음'}</span>
+                    <span class="text-[11px] font-black text-slate-500">대기/심판: ${rObj.waiting.map(w => `${maskName(w.name)}(${w.alias})`).join(', ') || '없음'}</span>
                   </div>
                   <div class="flex flex-col gap-1.5">
                     ${rObj.tables.map(t => `
                       <div class="flex items-center justify-between bg-slate-50 rounded-xl px-2.5 py-1.5 text-xs">
                         <span class="font-black text-blue-700 w-8 shrink-0">T${t.tableNo}</span>
-                        <span class="font-black text-slate-900 flex-1 text-right truncate">${t.teamA.map(p => `${p.name}(${p.alias})`).join(' · ')}</span>
+                        <span class="font-black text-slate-900 flex-1 text-right truncate">${t.teamA.map(p => `${maskName(p.name)}(${p.alias})`).join(' · ')}</span>
                         <span class="px-2 text-[10px] font-black text-orange-600">VS</span>
-                        <span class="font-black text-slate-900 flex-1 text-left truncate">${t.teamB.map(p => `${p.name}(${p.alias})`).join(' · ')}</span>
+                        <span class="font-black text-slate-900 flex-1 text-left truncate">${t.teamB.map(p => `${maskName(p.name)}(${p.alias})`).join(' · ')}</span>
                       </div>
                     `).join('')}
                   </div>
@@ -1690,7 +1698,7 @@
           } border rounded-xl px-2 py-2 flex items-center justify-between gap-1 text-left">
             <div class="flex items-center gap-1 min-w-0">
               <span class="text-[10px] font-black text-blue-700 w-4 shrink-0">${idx + 1}</span>
-              <span class="text-xs font-black text-slate-900 truncate">${escapeHtml(m.name)}</span>
+              <span class="text-xs font-black text-slate-900 truncate">${escapeHtml(maskName(m.name))}</span>
             </div>
             ${isPicked ? `<span class="text-[9px] font-black px-1 rounded bg-amber-500 text-white shrink-0">당번${pairIdx + 1}</span>` : ''}
           </button>
@@ -1926,7 +1934,7 @@
       m.absentFromRound = fromR;
       if (fromR >= 2) {
         m.present = true;
-        showToast(`⏱️ ${m.name} 회원: ${fromR}라운드부터 배정 제외 설정됨`);
+        showToast(`⏱️ ${maskName(m.name)} 회원: ${fromR}라운드부터 배정 제외 설정됨`);
       }
       saveLocalState();
       render();
@@ -2005,7 +2013,7 @@
                   }">
                     <button type="button" onclick="toggleMemberPresent(${idx})" class="flex items-center gap-0.5 min-w-0 flex-1 text-left py-0.5">
                       <span class="text-[10px] font-black w-3.5 shrink-0 ${isAbsent ? 'text-rose-600' : 'text-blue-700'}">${idx + 1}</span>
-                      <span class="text-[11px] font-black truncate ${isAbsent ? 'line-through text-rose-700' : ''}">${escapeHtml(m.name)}</span>
+                      <span class="text-[11px] font-black truncate ${isAbsent ? 'line-through text-rose-700' : ''}">${escapeHtml(maskName(m.name))}</span>
                     </button>
                     <select onchange="setMemberAbsentFromRound(${idx}, this.value)" title="해당 라운드부터 배정 제외" class="text-[9px] font-black rounded-md px-0.5 py-0.5 border shrink-0 ${
                       fromR >= 2
@@ -2030,11 +2038,11 @@
                   총원 <span class="font-black text-slate-900">${activeMembers.length}명</span> ·
                   출석 <span class="font-black text-blue-700">${presentCount}명</span> ·
                   전라운드 결석 <span class="font-black text-rose-600">${fullAbsentList.length}명</span>
-                  ${fullAbsentList.length > 0 ? `(${fullAbsentList.map(m => m.name).join(', ')})` : ''}
+                  ${fullAbsentList.length > 0 ? `(${fullAbsentList.map(m => maskName(m.name)).join(', ')})` : ''}
                 </div>
                 ${partialAbsentList.length > 0 ? `
                   <div class="text-amber-700 font-black mt-0.5">
-                    ⏱️ 중도제외: ${partialAbsentList.map(m => `${m.name}(${m.absentFromRound}R~)`).join(', ')}
+                    ⏱️ 중도제외: ${partialAbsentList.map(m => `${maskName(m.name)}(${m.absentFromRound}R~)`).join(', ')}
                   </div>
                 ` : ''}
               </div>
@@ -2122,7 +2130,7 @@
         if (!m.name || !m.alias) return;
         const al = m.alias.trim();
         if (!aliasMap[al]) aliasMap[al] = [];
-        aliasMap[al].push(`${m.name}(${idx + 1}번)`);
+        aliasMap[al].push(`${maskName(m.name)}(${idx + 1}번)`);
       });
 
       const dups = Object.entries(aliasMap).filter(([, list]) => list.length > 1);
@@ -2423,7 +2431,7 @@
                   >
                     <div class="flex items-center gap-1 min-w-0">
                       <span class="text-[10px] font-black w-4 shrink-0 ${isDragging ? 'text-orange-600' : 'text-blue-700'}">${idx + 1}</span>
-                      <span class="text-xs font-black text-slate-900 truncate">${escapeHtml(m.name)}</span>
+                      <span class="text-xs font-black text-slate-900 truncate">${escapeHtml(maskName(m.name))}</span>
                     </div>
                     <span class="text-[9px] font-black text-slate-500 shrink-0">${escapeHtml(m.grade)}</span>
                   </div>
